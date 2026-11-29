@@ -5478,8 +5478,30 @@ static int decode_bms(Result *R, int use_vote, int verbose, int quiet) {
 /* ---- error simulation / verification ---- */
 static fe true_val[MAXT];
 
-/* Print the injected values next to the values recovered by one decoder. */
+/* Print nonzero injected and decoded error-vector entries. */
 static void show_error_values(const char *name, const Result *R) {
+  printf("# %s injected errors:", name);
+  for (int p = 0; p < npts; ++p) {
+    if (recv[p] != 0)
+      printf(" (%d,0x%03X)\n", p, (unsigned)recv[p]);
+  }
+  putchar('\n');
+
+  printf("# %s decoded errors:", name);
+  for (int p = 0; p < npts; ++p) {
+    for (int k = 0; k < R->nfound; ++k) {
+      if (R->pos[k] == p && R->val[k] != 0) {
+        printf(" (%d,0x%03X)\n", p, (unsigned)R->val[k]);
+        break;
+      }
+    }
+  }
+  putchar('\n');
+}
+
+
+/* Print the injected values next to the values recovered by one decoder. */
+static void show_error_values2(const char *name, const Result *R) {
   printf("# %s error details (%d injected, %d recovered)\n", name, NUM_ERRORS,
          R->nfound);
   puts("# pos       (X,Y)          error     before    after     corrected  "
@@ -5495,6 +5517,7 @@ static void show_error_values(const char *name, const Result *R) {
         break;
       }
     }
+
     /* This simulator transmits the all-zero codeword.  Thus before=0,
        after=the injected symbol, and corrected=after XOR decoded error. */
     fe before = 0;
