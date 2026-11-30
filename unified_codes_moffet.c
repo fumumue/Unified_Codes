@@ -103,6 +103,8 @@ static int cab_a = 0, cab_b = 0;
 static int basis_compare_mode = 0;
 static int basis_fast_mode = 0; /* --basis-fast: pole-order check only */
 static int basis_hu_mode = 0, hu_r = 0, hu_s = 0, hu_t = 0; /* --basis-hu r s t */
+static int hu_dec_mode = 0, hud_r = 0, hud_s = 0, hud_t = 0; /* --hu-decode r s t */
+static int hu_list_mode = 0; /* --hu-list: print the Hu basis monomials */
 static fe coef_at(int px, int py) {
   for (int t = 0; t < T; ++t)
     if (TX[t] == px && TY[t] == py)
@@ -1551,6 +1553,33 @@ static int hu_rank(fe *Mx, int n_rows, int n_cols, double t0, double limit) {
   return rank;
 }
 
+/* print the Hu basis monomials, sorted by the pole order at Q */
+typedef struct { int i, j; } HuMono;
+static int hu_mono_cmp_q = 2;
+static int hu_mono_cmp(const void *a, const void *b) {
+  const HuMono *x = a, *y = b;
+  long long px = (long long)hu_mono_cmp_q * x->i + x->j, py = (long long)hu_mono_cmp_q * y->i + y->j;
+  if (px != py) return px < py ? -1 : 1;
+  return x->i < y->i ? -1 : (x->i > y->i);
+}
+static void hu_print_basis(const char *name, int q, int r, int s, int t,
+                           const int *bi, const int *bj, size_t N) {
+  HuMono *mo = malloc(sizeof(HuMono) * (N ? N : 1));
+  for (size_t k = 0; k < N; ++k) { mo[k].i = bi[k]; mo[k].j = bj[k]; }
+  hu_mono_cmp_q = q;
+  qsort(mo, N, sizeof(HuMono), hu_mono_cmp);
+  printf("# HU BASIS %s = L(%dQ+%dP+%dV), %zu monomials x^i y^j (sorted by the pole order at Q):\n", name, r, s, t, N);
+  printf("#   %5s %5s   %-14s %10s %10s %10s\n", "i", "j", "monomial", "pole@Q", "v@P", "v@V");
+  for (size_t k = 0; k < N; ++k) {
+    long long i = mo[k].i, j = mo[k].j;
+    char buf[64];
+    snprintf(buf, sizeof buf, "x^%lld y^%lld", i, j);
+    printf("#   %5lld %5lld   %-14s %10lld %10lld %10lld\n", i, j, buf,
+           (long long)q * i + j, i + (long long)q * q * j, (long long)(q + 1) * i - (long long)q * j);
+  }
+  free(mo);
+}
+
 /* 0 = all checks that ran passed, 1 = a check failed, 2 = not applicable */
 static int run_basis_hu(int r, int s, int t, int timeout_sec) {
   double t0 = now();
@@ -1598,6 +1627,7 @@ static int run_basis_hu(int r, int s, int t, int timeout_sec) {
   long long expected = deg + 1 - g_hu;
   int certifiable = deg > 2 * g_hu - 2;
   int bad = 0;
+  if (hu_list_mode) hu_print_basis("Omega", q, r, s, t, bi, bj, N);
   if (certifiable)
     printf("# BASIS HU: |Omega| = %zu, Riemann-Roch dimension = %lld -> %s\n", N, expected,
            (long long)N == expected ? "PASS" : "FAIL");
@@ -1659,6 +1689,261 @@ static int run_basis_hu(int r, int s, int t, int timeout_sec) {
   free(col); free(bi); free(bj);
   printf("# BASIS HU: %s (%.3f s)\n", bad ? "FAIL" : "done", now() - t0);
   return bad;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Multi-point code on the Hu-Zhao curve: syndromes from the Hu basis   */
+/*  and decoding by the basic (Skorobogatov-Vladut) algorithm.           */
+/*                                                                      */
+/*  Code positions: the rational points with x,y != 0 (the divisor D).   */
+/*  Syndrome of a word w for a function f in L(G), G = rQ+sP+tV:         */
+/*      S(f) = sum_p w_p f(P_p);   S(x^a y^b) is needed for any monomial */
+/*  with valuations >= -r, -s, -t at Q, P, V (no reduction is required). */
+/*  Choose F with deg F >= t_err+g and G-F with deg >= t_err+2g-1.       */
+/*  Unknown h in L(F) (Hu basis): sum_ij c_ij S(x^(i+k) y^(j+l)) = 0 for */
+/*  all x^k y^l in the Hu basis of L(G-F).  Every solution vanishes on   */
+/*  the error positions; error values come from S(b) = sum e_p b(P_p).   */
+/* ------------------------------------------------------------------ */
+static uint64_t rnd(void); /* defined further below */
+
+static int hu_detect_q(void) {
+  int q = 0;
+  for (int k = 0; k < T; ++k)
+    if (TY[k] == 0 && TX[k] > 3) {
+      int c = (int)(sqrt((double)TX[k]) + 0.5);
+      if (c * c == TX[k]) q = c;
+    }
+  if (q < 2 || T != 4 || !hu_has_term(q * q, 0) || !hu_has_term(q * q - 1, q) ||
+      !hu_has_term(q * q - q, q * q) || !hu_has_term(0, 1))
+    return 0;
+  return q;
+}
+
+/* the lattice points of Omega_{r,s,t}; returns their number */
+static size_t hu_enum(int q, int r, int s, int t, int **pbi, int **pbj) {
+  long long m = (long long)q * q + q + 1, W = (long long)q * q * q + (long long)q * q + q;
+  size_t cap = 256, N = 0;
+  int *bi = malloc(sizeof(int) * cap), *bj = malloc(sizeof(int) * cap);
+  for (long long A = -t; A < W - t; ++A) {
+    long long Cmin = -nb_fdiv(-((long long)(q - 1) * A - s), q);
+    for (long long C = Cmin; C <= r; ++C) {
+      long long v = A + (long long)q * C;
+      if (((v % m) + m) % m) continue;
+      long long i = v / m, j = C - (long long)q * i;
+      if (N == cap) {
+        cap *= 2;
+        bi = realloc(bi, sizeof(int) * cap);
+        bj = realloc(bj, sizeof(int) * cap);
+      }
+      bi[N] = (int)i; bj[N] = (int)j; ++N;
+    }
+  }
+  *pbi = bi; *pbj = bj;
+  return N;
+}
+
+/* reduced row echelon form over GF(2^m) on the first ncoef columns of the
+ * R x C matrix A (in place); pc[k] = pivot column of row k; returns rank */
+static int hu_rref(fe *A, int R, int C, int ncoef, int *pc) {
+  int rank = 0;
+  for (int c = 0; c < ncoef && rank < R; ++c) {
+    int piv = -1;
+    for (int r = rank; r < R; ++r)
+      if (A[(size_t)r * C + c]) { piv = r; break; }
+    if (piv < 0) continue;
+    if (piv != rank)
+      for (int k = 0; k < C; ++k) {
+        fe tmp = A[(size_t)piv * C + k];
+        A[(size_t)piv * C + k] = A[(size_t)rank * C + k];
+        A[(size_t)rank * C + k] = tmp;
+      }
+    fe iv = inv(A[(size_t)rank * C + c]);
+    for (int k = 0; k < C; ++k) A[(size_t)rank * C + k] = mul(A[(size_t)rank * C + k], iv);
+    for (int r = 0; r < R; ++r) {
+      if (r == rank) continue;
+      fe f = A[(size_t)r * C + c];
+      if (!f) continue;
+      for (int k = 0; k < C; ++k)
+        if (A[(size_t)rank * C + k]) A[(size_t)r * C + k] ^= mul(f, A[(size_t)rank * C + k]);
+    }
+    pc[rank++] = c;
+  }
+  return rank;
+}
+
+typedef struct { int ne; long long *lx, *ly, *lv; } HuSyn; /* error list as logs */
+
+static fe hu_syn(const HuSyn *H, long long a, long long b) {
+  fe acc = 0;
+  for (int e = 0; e < H->ne; ++e) {
+    long long ex = (H->lx[e] * a + H->ly[e] * b + H->lv[e]) % FO;
+    if (ex < 0) ex += FO;
+    acc ^= gexp[ex];
+  }
+  return acc;
+}
+
+static int run_hu_decode(int r, int s, int t, int terr) {
+  double t0 = now();
+  int q = hu_detect_q();
+  if (!q) {
+    printf("# HU DECODE: not applicable (the curve is not the Hu-Zhao model; use --curve bbgs --a 1 --b 2)\n");
+    return 2;
+  }
+  long long g = ((long long)q * q * q * q - 3LL * q + 2) / 2;
+  long long degG = (long long)q * r + s + (long long)(q - 1) * t;
+  long long tau = (degG - 3 * g + 1) / 2;
+  printf("# HU DECODE: G = %dQ+%dP+%dV, deg G = %lld, g = %lld; basic algorithm corrects up to t = %lld errors\n",
+         r, s, t, degG, g, tau < 0 ? 0 : tau);
+  if (terr < 1 || terr > 100000) terr = 1;
+  if (degG < 2LL * terr + 3 * g - 1) {
+    printf("# HU DECODE: %d errors exceed the bound (need deg G >= %lld); not decoding\n", terr, 2LL * terr + 3 * g - 1);
+    return 1;
+  }
+  /* positions = points with x,y != 0 */
+  int *col = malloc(sizeof(int) * (npts ? npts : 1));
+  int nc = 0;
+  for (int p = 0; p < npts; ++p)
+    if (PXv[p] && PYv[p]) col[nc++] = p;
+  if (nc < terr) { printf("# HU DECODE: only %d positions\n", nc); free(col); return 1; }
+  /* split G = F + (G-F) */
+  long long target = terr + g;
+  int r1 = (int)((target + q - 1) / q); if (r1 > r) r1 = r;
+  long long rem = target - (long long)q * r1; if (rem < 0) rem = 0;
+  int s1 = (int)(rem < s ? rem : s); rem -= s1;
+  int t1 = 0;
+  if (rem > 0) { t1 = (int)((rem + q - 2) / (q - 1)); if (t1 > t) t1 = t; }
+  {
+    /* The greedy split may overshoot deg F by up to q-1, which can leave
+     * deg(G-F) one or two short at the exact error bound.  Then take deg F
+     * = t+g exactly, using P (degree 1) and V (degree q-1) for the remainder;
+     * G-F may then have a negative P or V coefficient, which is safe because
+     * |Omega(G-F)| is checked against the Riemann-Roch dimension below. */
+    long long dF = (long long)q * r1 + s1 + (long long)(q - 1) * t1;
+    if (target > dF || degG - dF < terr + 2 * g - 1) {
+      r1 = (int)(target / q);
+      long long rm = target - (long long)q * r1;
+      t1 = (int)(rm / (q - 1));
+      s1 = (int)(rm - (long long)(q - 1) * t1);
+    }
+  }
+  long long degF = (long long)q * r1 + s1 + (long long)(q - 1) * t1;
+  int r2 = r - r1, s2 = s - s1, t2 = t - t1;
+  long long deg2 = degG - degF;
+  printf("# HU DECODE: F = %dQ+%dP+%dV (deg %lld), G-F = %dQ+%dP+%dV (deg %lld)\n", r1, s1, t1, degF, r2, s2, t2, deg2);
+  if (degF < target || deg2 < terr + 2 * g - 1) {
+    printf("# HU DECODE: cannot split G into F (deg >= t+g) and G-F (deg >= t+2g-1)\n");
+    free(col); return 1;
+  }
+  int *fi, *fj, *hi, *hj, *gi, *gj;
+  size_t NF = hu_enum(q, r1, s1, t1, &fi, &fj);
+  size_t NH = hu_enum(q, r2, s2, t2, &hi, &hj);
+  size_t NG = hu_enum(q, r, s, t, &gi, &gj);
+  int ok_basis = 1;
+  if ((long long)NH != deg2 + 1 - g) { ok_basis = 0; printf("# HU DECODE: |Omega(G-F)| = %zu != RR dimension %lld\n", NH, deg2 + 1 - g); }
+  if ((long long)NG != degG + 1 - g) { ok_basis = 0; printf("# HU DECODE: |Omega(G)| = %zu != RR dimension %lld\n", NG, degG + 1 - g); }
+  if ((long long)NF < terr + 1) { ok_basis = 0; printf("# HU DECODE: |Omega(F)| = %zu < t+1\n", NF); }
+  printf("# HU DECODE: basis sizes |Omega(F)|=%zu, |Omega(G-F)|=%zu, |Omega(G)|=%zu -> %s\n", NF, NH, NG, ok_basis ? "PASS" : "FAIL");
+  if (hu_list_mode) {
+    hu_print_basis("F", q, r1, s1, t1, fi, fj, NF);
+    hu_print_basis("G-F", q, r2, s2, t2, hi, hj, NH);
+    hu_print_basis("G", q, r, s, t, gi, gj, NG);
+  }
+  int rc = 1;
+  if (ok_basis) {
+    /* simulate errors: terr distinct positions, random nonzero values */
+    int *epos = malloc(sizeof(int) * terr);
+    fe *eval = malloc(sizeof(fe) * terr);
+    for (int e = 0; e < terr; ++e) {
+      int p, dup;
+      do { p = (int)(rnd() % (uint64_t)nc); dup = 0; for (int k = 0; k < e; ++k) if (epos[k] == p) dup = 1; } while (dup);
+      epos[e] = p;
+      eval[e] = (fe)(1 + rnd() % (uint64_t)FO);
+    }
+    HuSyn H; H.ne = terr;
+    H.lx = malloc(sizeof(long long) * terr); H.ly = malloc(sizeof(long long) * terr); H.lv = malloc(sizeof(long long) * terr);
+    for (int e = 0; e < terr; ++e) {
+      H.lx[e] = glog[PXv[col[epos[e]]]]; H.ly[e] = glog[PYv[col[epos[e]]]]; H.lv[e] = glog[eval[e]];
+    }
+    /* syndrome matrix: rows x^k y^l of L(G-F), columns x^i y^j of L(F) */
+    int Rn = (int)NH, Cn = (int)NF;
+    fe *Mt = malloc(sizeof(fe) * (size_t)Rn * Cn);
+    for (int a = 0; a < Rn; ++a)
+      for (int b = 0; b < Cn; ++b)
+        Mt[(size_t)a * Cn + b] = hu_syn(&H, (long long)fi[b] + hi[a], (long long)fj[b] + hj[a]);
+    int *pc = malloc(sizeof(int) * (Cn + 1));
+    int rank = hu_rref(Mt, Rn, Cn, Cn, pc);
+    int nfree = Cn - rank;
+    printf("# HU DECODE: syndrome matrix %d x %d, rank %d, solution space dimension %d (%d errors injected)\n", Rn, Cn, rank, nfree, terr);
+    if (nfree <= 0) {
+      printf("# HU DECODE: FAIL (no nonzero error-locating function)\n");
+    } else {
+      /* null vectors: free column f, coefficients at pivot columns = Mt[k][f] (char 2) */
+      char *isp = calloc(Cn, 1);
+      for (int k = 0; k < rank; ++k) isp[pc[k]] = 1;
+      int *freec = malloc(sizeof(int) * nfree);
+      for (int c = 0, k = 0; c < Cn; ++c) if (!isp[c]) freec[k++] = c;
+      /* zero set Z = common zeros of all solutions among the positions */
+      int *Z = malloc(sizeof(int) * nc), nz = 0;
+      for (int p = 0; p < nc; ++p) {
+        long long lxp = glog[PXv[col[p]]], lyp = glog[PYv[col[p]]];
+        int allzero = 1;
+        for (int kf = 0; kf < nfree && allzero; ++kf) {
+          fe val = 0;
+          { /* free column freec[kf] has coefficient 1 */
+            long long ex = (lxp * fi[freec[kf]] + lyp * fj[freec[kf]]) % FO; if (ex < 0) ex += FO;
+            val ^= gexp[ex];
+          }
+          for (int k = 0; k < rank; ++k) {
+            fe coef = Mt[(size_t)k * Cn + freec[kf]];
+            if (!coef) continue;
+            int c = pc[k];
+            long long ex = (lxp * fi[c] + lyp * fj[c]) % FO; if (ex < 0) ex += FO;
+            val ^= mul(coef, gexp[ex]);
+          }
+          if (val) allzero = 0;
+        }
+        if (allzero) Z[nz++] = p;
+      }
+      printf("# HU DECODE: the solutions vanish at %d positions (errors injected at %d)\n", nz, terr);
+      /* error values: sum_{p in Z} v_p b(P_p) = S(b) for b in the Hu basis of L(G) */
+      int Rv = (int)(NG < 8000 ? NG : 8000);
+      fe *Av = malloc(sizeof(fe) * (size_t)Rv * (nz + 1));
+      for (int a = 0; a < Rv; ++a) {
+        for (int z = 0; z < nz; ++z) {
+          long long lxp = glog[PXv[col[Z[z]]]], lyp = glog[PYv[col[Z[z]]]];
+          long long ex = (lxp * gi[a] + lyp * gj[a]) % FO; if (ex < 0) ex += FO;
+          Av[(size_t)a * (nz + 1) + z] = gexp[ex];
+        }
+        Av[(size_t)a * (nz + 1) + nz] = hu_syn(&H, gi[a], gj[a]);
+      }
+      int *pv = malloc(sizeof(int) * (nz + 1));
+      int rv = hu_rref(Av, Rv, nz + 1, nz, pv);
+      int consistent = 1;
+      for (int a = rv; a < Rv; ++a) if (Av[(size_t)a * (nz + 1) + nz]) { consistent = 0; break; }
+      if (rv != nz || !consistent) {
+        printf("# HU DECODE: FAIL (value system rank %d of %d, %s)\n", rv, nz, consistent ? "consistent" : "inconsistent");
+      } else {
+        int nonzero = 0, correct = 0;
+        for (int k = 0; k < nz; ++k) {
+          fe v = Av[(size_t)k * (nz + 1) + nz];
+          int z = pv[k];
+          if (v) {
+            ++nonzero;
+            for (int e = 0; e < terr; ++e) if (epos[e] == Z[z] && eval[e] == v) { ++correct; break; }
+          }
+        }
+        printf("# HU DECODE: %d of %d errors recovered with the correct position and value, %d reported -> %s\n",
+               correct, terr, nonzero, (correct == terr && nonzero == terr) ? "OK" : "FAIL");
+        rc = (correct == terr && nonzero == terr) ? 0 : 1;
+      }
+      free(Av); free(pv); free(Z); free(isp); free(freec);
+    }
+    free(Mt); free(pc); free(epos); free(eval); free(H.lx); free(H.ly); free(H.lv);
+  }
+  free(col); free(fi); free(fj); free(hi); free(hj); free(gi); free(gj);
+  printf("# HU DECODE: total %.3f s\n", now() - t0);
+  return rc;
 }
 
 /* Run the expensive basis comparison in a child process.  This gives a hard
@@ -6116,6 +6401,9 @@ static void usage(void) {
       "  --basis-compare  compare Newton basis, Laurent RR-space, and RR dimension, then continue decoding\n"
       "  --basis-fast     fast pole-order membership check only (no Laurent comparison), then continue decoding\n"
       "  --basis-timeout SEC  hard time limit for basis check (default 60); on timeout skip check and decode\n"
+      "  --hu-list        with --basis-hu / --hu-decode: print every basis monomial x^i y^j with its pole order at Q and valuations at P, V\n"
+      "  --hu-decode r s t  multi-point code C(X,D,rQ+sP+tV) on the Hu-Zhao BBGS curve: build syndromes from the Hu basis,\n"
+      "                    inject --errors random errors and decode them by the basic algorithm (needs deg G >= 2t+3g-1)\n"
       "  --basis-hu r s t  Hu-Zhao closed-form basis of L(rQ+sP+tV) on the BBGS curve with c=3 (q^2 form); checks the\n"
       "                    lattice-point count against Riemann-Roch, the valuations, and the evaluation rank, then continues\n"
       "  --len L | -half  puncture: use only the first L points (or half of "
@@ -7348,7 +7636,18 @@ int noize_run(int argc, char **argv) {
       basis_compare_mode = 1;
     else if (!strcmp(argv[i], "--basis-fast"))
       basis_fast_mode = 1;
-    else if (!strcmp(argv[i], "--basis-hu") && i + 3 < argc) {
+    else if (!strcmp(argv[i], "--hu-list"))
+      hu_list_mode = 1;
+    else if (!strcmp(argv[i], "--hu-decode") && i + 3 < argc) {
+      hu_dec_mode = 1;
+      hud_r = atoi(argv[++i]);
+      hud_s = atoi(argv[++i]);
+      hud_t = atoi(argv[++i]);
+      if (hud_r < 0 || hud_s < 0 || hud_t < 0) {
+        fprintf(stderr, "--hu-decode r s t: r, s, t must be >= 0\n");
+        return 1;
+      }
+    } else if (!strcmp(argv[i], "--basis-hu") && i + 3 < argc) {
       basis_hu_mode = 1;
       hu_r = atoi(argv[++i]);
       hu_s = atoi(argv[++i]);
@@ -8321,6 +8620,12 @@ int noize_run(int argc, char **argv) {
              "bound\n",
              M, Mb);
     }
+  }
+  if (hu_dec_mode) {
+    /* the Hu basis check is fast; run it first, and decode whatever it says */
+    (void)run_basis_hu(hud_r, hud_s, hud_t, basis_timeout_sec);
+    int dr = run_hu_decode(hud_r, hud_s, hud_t, nerr);
+    return dr == 0 ? 0 : 1;
   }
   if (basis_hu_mode) {
     int hr = run_basis_hu(hu_r, hu_s, hu_t, basis_timeout_sec);
