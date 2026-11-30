@@ -1,5 +1,5 @@
 /*
- * unified_codes.c -- unified experimental implementation of algebraic-
+ * moffot_hu_complete_integrated.c -- unified experimental implementation of algebraic-
  * geometry codes and classical error-correcting codes.
  *
  * The AG engine includes one-point and multi-point code experiments with
@@ -7,7 +7,7 @@
  * Golay, Goppa, alternant, Reed-Muller, Hadamard, GRS, Gabidulin, product,
  * and concatenated-code experiments.
  *
- * Build: cc -O2 -std=gnu11 -fopenmp -Wall -Wextra unified_codes.c -lm -o unified_codes
+ * Build: cc -O2 -std=gnu11 -fopenmp -Wall -Wextra moffet_hu_complete_integrated.c -lm -o unified_codes
  * OpenMP is optional; omit -fopenmp when it is unavailable.
  * Run:   ./unified_codes --help
  */
