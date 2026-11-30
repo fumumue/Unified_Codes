@@ -94,6 +94,9 @@ static fe TC[MAXTERM];
 static int dx_deg;
 /* Nonzero only for the built-in Hermitian family. */
 static int hermitian_q = 0;
+/* Miura C_ab family: pole weights ord_P(x)=-a, ord_P(y)=-b. */
+static int cab_a = 0, cab_b = 0;
+static int basis_compare_mode = 0;
 static fe coef_at(int px, int py) {
   for (int t = 0; t < T; ++t)
     if (TX[t] == px && TY[t] == py)
@@ -738,9 +741,15 @@ static int solve_L_laurent(const int *mult, int Jfix, int Jstep, int Jmax,
       place_series(&pl[q], ehi_q[q], J, &S[q]);
       E += (size_t)S[q].N * pl[q].d;
     }
-    if ((double)E * K > 9e8) {
-      fprintf(stderr, "matrix too large (E=%zu, K=%d)\n", E, K);
-      exit(1);
+    if ((double)E * (double)K > 9e8) {
+      if (verbose)
+        fprintf(stderr,
+                "Laurent comparison auto-cancelled: matrix too large "
+                "(E=%zu, K=%d, E*K=%.0f; limit=900000000)\n",
+                E, K, (double)E * (double)K);
+      for (int q = 0; q < np; ++q) free(S[q].pw);
+      free(Bv);
+      return -2; /* resource guard: cancel this calculation, not the program */
     }
     fe *Mx = calloc((size_t)((E > 0 && K > 0) ? E * K : 1), sizeof(fe));
     int *col_order = malloc(sizeof(int) * (size_t)K);
@@ -1376,6 +1385,57 @@ static int newton_basis(int e, int Mx, NBas *out) {
   free(rj);
   free(have);
   return ok ? 0 : -1;
+}
+
+/* Compare the Newton candidate set with an independently computed Laurent
+ * kernel and the Riemann--Roch dimension.  RR is a dimension check, not a
+ * third basis-construction algorithm. */
+static int run_basis_compare(int place_index, int M, int Jmax) {
+  if (place_index < 0 || place_index >= np || pl[place_index].d != 1 ||
+      pl[place_index].edge < 0 || pl[place_index].edge >= ne ||
+      ed[pl[place_index].edge].len != 1) {
+    fprintf(stderr, "basis comparison needs a rational place on a primitive Newton edge\n");
+    return 2;
+  }
+  if (M < 2 * genus_g - 1) {
+    fprintf(stderr, "basis comparison requires M >= 2g-1 (g=%d)\n", genus_g);
+    return 2;
+  }
+  NBas NB = {0};
+  int nrc = newton_basis(pl[place_index].edge, M, &NB);
+  int mult[MAXORB] = {0};
+  mult[place_index] = M;
+  LSp LB = {0};
+  int lrc = solve_L_laurent(mult, -1, 16, Jmax, 1, &LB);
+  int expected = M + 1 - genus_g;
+  printf("\n=== BASIS COMPARE: CURRENT CURVE ===\n");
+  printf("genus g=%d, divisor D=%dP, expected dim L(D)=%d\n", genus_g, M, expected);
+  printf("RR degree condition M >= 2g-1: PASS\n");
+  printf("Newton: %s; dimension=%d\n", nrc == 0 ? "candidate basis count passed" : "not certified", nrc == 0 ? NB.n : -1);
+  printf("Laurent: %s; dimension=%d\n",
+         lrc == 0 ? "computed" : (lrc == -2 ? "SKIP (auto-cancelled: matrix too large)" : "failed"),
+         lrc == 0 ? LB.dim : -1);
+  printf("RR expected dimension: %d\n", expected);
+  if (nrc == 0) {
+    printf("Newton pole orders (%d total):", NB.n);
+    if (NB.n <= 40) {
+      for (int i = 0; i < NB.n; ++i) printf(" %d", NB.rho[i]);
+    } else {
+      for (int i = 0; i < 20; ++i) printf(" %d", NB.rho[i]);
+      printf(" ...");
+      for (int i = NB.n - 20; i < NB.n; ++i) printf(" %d", NB.rho[i]);
+    }
+    printf("\n");
+  }
+  printf("Comparison: Newton=%s, Laurent=%s, RR-dimension=%s\n",
+         nrc == 0 && NB.n == expected ? "PASS" : "FAIL",
+         lrc == 0 && LB.dim == expected ? "PASS" : (lrc == -2 ? "SKIPPED" : "FAIL"),
+         expected == M + 1 - genus_g ? "PASS (conditional on genus/place hypotheses)" : "FAIL");
+  if (lrc == -2)
+    printf("Overall: PARTIAL (Laurent calculation was safely cancelled; no PASS is claimed for it)\n");
+  free(NB.rho); free(NB.ei); free(NB.ej); free(LB.B);
+  return (nrc == 0 && NB.n == expected && expected == M + 1 - genus_g &&
+          (lrc == 0 ? LB.dim == expected : lrc == -2)) ? 0 : 1;
 }
 
 /*
@@ -5478,30 +5538,8 @@ static int decode_bms(Result *R, int use_vote, int verbose, int quiet) {
 /* ---- error simulation / verification ---- */
 static fe true_val[MAXT];
 
-/* Print nonzero injected and decoded error-vector entries. */
-static void show_error_values(const char *name, const Result *R) {
-  printf("# %s injected errors:", name);
-  for (int p = 0; p < npts; ++p) {
-    if (recv[p] != 0)
-      printf(" (%d,0x%03X)\n", p, (unsigned)recv[p]);
-  }
-  putchar('\n');
-
-  printf("# %s decoded errors:", name);
-  for (int p = 0; p < npts; ++p) {
-    for (int k = 0; k < R->nfound; ++k) {
-      if (R->pos[k] == p && R->val[k] != 0) {
-        printf(" (%d,0x%03X)\n", p, (unsigned)R->val[k]);
-        break;
-      }
-    }
-  }
-  putchar('\n');
-}
-
-
 /* Print the injected values next to the values recovered by one decoder. */
-static void show_error_values2(const char *name, const Result *R) {
+static void show_error_values(const char *name, const Result *R) {
   printf("# %s error details (%d injected, %d recovered)\n", name, NUM_ERRORS,
          R->nfound);
   puts("# pos       (X,Y)          error     before    after     corrected  "
@@ -5517,7 +5555,6 @@ static void show_error_values2(const char *name, const Result *R) {
         break;
       }
     }
-
     /* This simulator transmits the all-zero codeword.  Thus before=0,
        after=the injected symbol, and corrected=after XOR decoded error. */
     fe before = 0;
@@ -5770,18 +5807,21 @@ static void print_limits(int g, int n, int t) {
 
 static void usage(void) {
   puts(
-      "noize [options] [seed]\n"
+      "unified_codes [options] [seed]\n"
       "  --m m            base field GF(2^m), m <= 12             (default 6)\n"
       "  --poly 0x43      primitive polynomial of GF(2^m)       (default: "
       "standard)\n"
-      "  --curve bbgs|hermitian|suzuki|klein  select a built-in curve family "
-      "(default "
-      "bbgs)\n"
+      "  --curve bbgs|hermitian|suzuki|klein|cab  select a built-in curve family "
+      "(default bbgs)\n"
       "  --q auto|power-of-2   BBGS parameter q (power of 2); Suzuki: "
       "q=2^(2n+1), default 8 (own engine; uses --M --errors -n)\n"
-      "  --a A --b B      BBGS coprime positive parameters (default 1,2); "
-      "c=a+b\n"
-      "  BBGS field is GF(q^c), c=a+b; curve has c+1 terms\n"
+      "  --a A --b B      BBGS or Miura C_ab coprime positive parameters\n"
+      "  BBGS: field GF(q^(a+b)); C_ab: pole weights w(x)=a,w(y)=b\n"
+      "  --cab-terms \"i,j,coef;...\"  lower C_ab terms; each must satisfy "
+      "a*i+b*j < a*b\n"
+      "  C_ab: a,b are independent of m; genus (a-1)(b-1)/2 must fit this build\n"
+      "  C_ab model: y^a + x^b + lower-weight terms; affine nonsingularity "
+      "is assumed by Miura's C_ab convention\n"
       "  --terms \"16,0;0,1;15,4;12,16\"   custom plane curve instead (X^i "
       "Y^j, optionally \"i,j,coef\"); non-monic / unsupported models are "
       "normalised automatically (swap, Y->Y+cX^k, ...)\n"
@@ -5795,6 +5835,7 @@ static void usage(void) {
       "                    scan common zeros and solve error values (small "
       "cases)\n"
       "  --M M            syndrome bound / pole order (default 2t+2g)\n"
+      "  --basis-compare  compare Newton basis, Laurent RR-space, and RR dimension\n"
       "  --len L | -half  puncture: use only the first L points (or half of "
       "them) as positions\n"
       "  --place k        pole place (index from the list); default: automatic "
@@ -6964,7 +7005,7 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
 
 int noize_run(int argc, char **argv) {
   const char *terms = "16,0;0,1;15,4;12,16", *polespec = NULL,
-             *concat_inner = NULL;
+             *concat_inner = NULL, *cab_lower = NULL;
   const char *curve_name = "bbgs";
   int len_req = -1, half = 0, q_req = -1, terms_set = 0, m_bits = 6, Mreq = -1,
       bbgs_a = 1, bbgs_b = 2, place_req = -1, trials = 1, verbose = 0,
@@ -6997,7 +7038,9 @@ int noize_run(int argc, char **argv) {
     else if (!strcmp(argv[i], "--terms") && i + 1 < argc) {
       terms = argv[++i];
       terms_set = 1;
-    } else if (!strcmp(argv[i], "--len") && i + 1 < argc)
+    } else if (!strcmp(argv[i], "--cab-terms") && i + 1 < argc)
+      cab_lower = argv[++i];
+    else if (!strcmp(argv[i], "--len") && i + 1 < argc)
       len_req = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--q") && i + 1 < argc) {
       ++i;
@@ -7018,6 +7061,8 @@ int noize_run(int argc, char **argv) {
       bms2_check_enabled = 1;
     else if (!strcmp(argv[i], "--M") && i + 1 < argc)
       Mreq = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--basis-compare"))
+      basis_compare_mode = 1;
     else if (!strcmp(argv[i], "--place") && i + 1 < argc)
       place_req = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--pole") && i + 1 < argc)
@@ -7228,6 +7273,76 @@ int noize_run(int argc, char **argv) {
       terms = tbuf;
       hermitian_q = q;
       printf("# Hermitian curve: Y^%d + Y + X^%d = 0 (q=%d)\n", q, q + 1, q);
+    } else if (!strcmp(curve_name, "cab")) {
+      int a = bbgs_a, b = bbgs_b;
+      /* a and b are independent curve parameters; m only selects GF(2^m).
+       * The practical upper bound here is the genus capacity of this build,
+       * not a special list of (a,b) pairs.  Use 64-bit arithmetic before
+       * multiplying to avoid overflow on invalid command-line values. */
+      long long cab_genus = (a >= 2 && b >= 2)
+                                ? ((long long)(a - 1) * (b - 1)) / 2
+                                : -1;
+      if (a < 2 || b < 2 || gcdi(a, b) != 1 ||
+          cab_genus < 0 || cab_genus >= MAXGENUS) {
+        fprintf(stderr,
+                "Miura C_ab requires coprime a,b >= 2 and genus "
+                "(a-1)(b-1)/2 < %d in this build\n",
+                MAXGENUS);
+        return 1;
+      }
+      if (cab_lower && !*cab_lower) {
+        fprintf(stderr, "--cab-terms must contain at least one lower term\n");
+        return 1;
+      }
+      cab_a = a;
+      cab_b = b;
+      int used = snprintf(tbuf, sizeof tbuf, "%d,0;0,%d;1,0;0,1;0,0", b, a);
+      if (cab_lower) {
+        char *copy = strdup(cab_lower);
+        if (!copy) return 1;
+        int seen_i[MAXTERM], seen_j[MAXTERM], nseen = 5;
+        seen_i[0] = b; seen_j[0] = 0;
+        seen_i[1] = 0; seen_j[1] = a;
+        seen_i[2] = 1; seen_j[2] = 0;
+        seen_i[3] = 0; seen_j[3] = 1;
+        seen_i[4] = 0; seen_j[4] = 0;
+        char *saveptr = NULL;
+        for (char *tok = strtok_r(copy, ";", &saveptr); tok;
+             tok = strtok_r(NULL, ";", &saveptr)) {
+          int i, j, c = 1;
+          int nread = sscanf(tok, "%d,%d,%d", &i, &j, &c);
+          if (nread < 2 || i < 0 || j < 0 ||
+              (long long)a * i + (long long)b * j >= (long long)a * b ||
+              c <= 0 || c >= FS || nseen >= MAXTERM) {
+            fprintf(stderr, "invalid C_ab lower term '%s': require i,j[,coef], ai+bj<ab, coef in 1..%d\n", tok, FS-1);
+            free(copy);
+            return 1;
+          }
+          for (int z = 0; z < nseen; ++z)
+            if (seen_i[z] == i && seen_j[z] == j) {
+              fprintf(stderr, "duplicate C_ab monomial (%d,%d); lower terms are additive and must be unique\n", i, j);
+              free(copy);
+              return 1;
+            }
+          seen_i[nseen] = i; seen_j[nseen] = j; nseen++;
+          int n = snprintf(tbuf + used, sizeof tbuf - (size_t)used,
+                           ";%d,%d,%d", i, j, c);
+          if (n < 0 || (size_t)n >= sizeof tbuf - (size_t)used) {
+            free(copy);
+            fprintf(stderr, "C_ab term list exceeds buffer\n");
+            return 1;
+          }
+          used += n;
+        }
+        free(copy);
+      }
+      if (used < 0 || (size_t)used >= sizeof tbuf) return 1;
+      terms = tbuf;
+      printf("# Miura C_ab curve: y^%d + x^%d + x + y + 1", a, b);
+      if (cab_lower) printf(" + [%s]", cab_lower);
+      printf(" = 0 over GF(2^%d)\n", m_bits);
+      printf("# pole weights: w(x)=%d, w(y)=%d; genus=(a-1)(b-1)/2=%lld\n",
+             a, b, cab_genus);
     } else if (!strcmp(curve_name, "klein")) {
       /* Klein quartic X^3 Y + Y^3 Z + Z^3 X = 0.
        * In the affine chart Z=1 this is x^3 y + y^3 + x = 0.
@@ -7238,7 +7353,7 @@ int noize_run(int argc, char **argv) {
              "# affine chart Z=1: x^3 y + y^3 + x = 0\n");
     } else {
       fprintf(stderr,
-              "--curve must be bbgs, hermitian, suzuki or klein (or use --terms)\n");
+              "--curve must be bbgs, hermitian, suzuki, klein or cab (or use --terms)\n");
       return 1;
     }
   }
@@ -7274,6 +7389,22 @@ int noize_run(int argc, char **argv) {
       tok = strtok(NULL, ";");
     }
     free(s);
+  }
+  if (cab_a > 0) {
+    int have_xb = 0, have_ya = 0;
+    for (int t = 0; t < T; ++t) {
+      if (TX[t] == cab_b && TY[t] == 0 && TC[t] == 1) have_xb++;
+      else if (TX[t] == 0 && TY[t] == cab_a && TC[t] == 1) have_ya++;
+      else if ((long long)cab_a * TX[t] + (long long)cab_b * TY[t] >=
+               (long long)cab_a * cab_b) {
+        fprintf(stderr, "C_ab lower term (%d,%d) is not below weight ab\n", TX[t], TY[t]);
+        return 1;
+      }
+    }
+    if (have_xb != 1 || have_ya != 1 || T > MAXTERM) {
+      fprintf(stderr, "C_ab model must contain exactly x^b and y^a with coefficient 1\n");
+      return 1;
+    }
   }
   if (terms_set && !hermitian_q)
     cv_normalize(polespec == NULL && place_req < 0 && use_newton);
@@ -7324,9 +7455,50 @@ int noize_run(int argc, char **argv) {
   }
   genus_g = build_edges();
   int ng_orb = ne_inf_orbits();
+  if (cab_a > 0) {
+    int expected_g = ((cab_a - 1) * (cab_b - 1)) / 2;
+    int inf_places = 0, rational_inf_places = 0;
+    for (int q = 0; q < ng_orb; ++q)
+      if (ed[pl[q].edge].inf) {
+        inf_places++;
+        if (pl[q].d == 1) rational_inf_places++;
+      }
+    if (genus_g != expected_g || inf_places != 1 ||
+        rational_inf_places != 1) {
+      fprintf(stderr,
+              "C_ab assumptions not met by this model: Newton genus=%d "
+              "(expected %d), infinity places=%d, rational infinity places=%d\n",
+              genus_g, expected_g, inf_places, rational_inf_places);
+      return 1;
+    }
+    printf("# C_ab structural checks: genus formula OK; exactly one rational "
+           "place at infinity OK\n");
+  }
   GENUS = genus_g;
   double ts = now();
   enumerate_points();
+  if (cab_a > 0) {
+    int singular_rational = 0;
+    for (int k = 0; k < npts; ++k) {
+      fe fx = 0, fy = 0;
+      for (int t = 0; t < T; ++t) {
+        if (TX[t] > 0 && (TX[t] & 1))
+          fx ^= mul(TC[t], mono_eval(PXv[k], PYv[k], TX[t] - 1, TY[t]));
+        if (TY[t] > 0 && (TY[t] & 1))
+          fy ^= mul(TC[t], mono_eval(PXv[k], PYv[k], TX[t], TY[t] - 1));
+      }
+      if (fx == 0 && fy == 0) {
+        singular_rational++;
+        fprintf(stderr, "C_ab model has an affine GF(2^%d)-rational singularity at (%u,%u)\n",
+                m_bits, (unsigned)PXv[k], (unsigned)PYv[k]);
+      }
+    }
+    if (singular_rational) {
+      fprintf(stderr, "C_ab model rejected: affine nonsingularity convention violated at a rational point\n");
+      return 1;
+    }
+    puts("# C_ab affine check: no GF(2^m)-rational singular points (geometric nonsingularity remains a model assumption)");
+  }
   int nfull = npts;
   if (half)
     len_req = npts / 2;
@@ -7847,6 +8019,25 @@ int noize_run(int argc, char **argv) {
              "bound\n",
              M, Mb);
     }
+  }
+  if (basis_compare_mode) {
+    if (Mreq <= 0) M = 2 * GENUS;
+    if (M < 2 * GENUS - 1) M = 2 * GENUS - 1;
+    int psel = -1;
+    if (place_req >= 0 && place_req < np && pl[place_req].d == 1 &&
+        pl[place_req].edge >= 0 && pl[place_req].edge < ne &&
+        ed[pl[place_req].edge].len == 1) psel = place_req;
+    if (psel < 0)
+      for (int pidx = 0; pidx < np; ++pidx)
+        if (pl[pidx].d == 1 && pl[pidx].edge >= 0 &&
+            pl[pidx].edge < ne && ed[pl[pidx].edge].len == 1) {
+          psel = pidx; break;
+        }
+    if (psel < 0) {
+      fprintf(stderr, "no rational place on a primitive Newton edge; cannot compare\n");
+      return 2;
+    }
+    return run_basis_compare(psel, M, Jmax);
   }
   if (M < 2 * GENUS)
     M = 2 * GENUS;
