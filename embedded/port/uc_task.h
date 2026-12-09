@@ -20,6 +20,12 @@ typedef struct {
      * or a negative value for an application error.
      */
     int (*step)(void *argument);
+    /*
+     * Optional idle/wait hook called after step() returns 0.
+     * In an RTOS adapter, block or yield here (e.g. wait for an event).
+     * Leaving it NULL creates a tight loop and is unsuitable for shared CPUs.
+     */
+    void (*wait)(void *argument);
     /* Called once after successful init, including after step() failure. */
     void (*shutdown)(void *argument);
 } uc_task_ops;
