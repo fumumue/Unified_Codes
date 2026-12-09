@@ -44,13 +44,13 @@ static char *uc_x68000_strtok_r(char *str, const char *delim, char **saveptr)
   if (str != NULL) *saveptr = str;
   if (*saveptr == NULL) return NULL;
   token = *saveptr + strspn(*saveptr, delim);
-  if (*token == '\\0') {
+  if (*token == '\0') {
     *saveptr = token;
     return NULL;
   }
   *saveptr = token + strcspn(token, delim);
-  if (**saveptr != '\\0') {
-    **saveptr = '\\0';
+  if (**saveptr != '\0') {
+    **saveptr = '\0';
     ++(*saveptr);
   }
   return token;
