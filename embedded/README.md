@@ -31,6 +31,18 @@ GNU Make、Automake、Autoconfは使用しません。ビルドは開発IDEの�
 
 テストプログラムは全ての非零元について逆元を検査し、さらに決定的なサンプルで交換律・分配律を検査します。
 
+## OS非依存タスク入口
+
+`port/uc_task.h` / `port/uc_task.c` に、ITRON等のOSタスク内から呼び出す共通ライフサイクルを追加しました。初期化・反復処理・待機・終了処理をコールバックで受け取ります。タスク生成APIは呼び出さないため、ITRON固有のタスクエントリから `uc_task_entry()` を呼ぶ薄いアダプタを用意します。RTOSではCPU占有を避けるため、通常 `wait` コールバックでイベント待ちや周期待ちを実装します。
+
+直接ビルドテスト：
+
+```sh
+gcc -std=c99 -Wall -Wextra -Iembedded/port \\
+  embedded/port/uc_task.c embedded/tests/task_test.c -o task_test
+./task_test
+```
+
 ## 統合復号プログラムの移植状況
 
 ルートの `unified_codes.c` には、次の組み込み向け変更があります。
