@@ -63,10 +63,19 @@ typedef uint16_t fe;
 
 /* EXTENSION_POINT: algorithmic/memory capacities. Raising m alone is not
  * sufficient; audit these limits against genus, point count and M first. */
+/* Compile-time capacity overrides for constrained targets. */
+#ifndef MAXB
 #define MAXB 400000      /* max number of basis functions (M+1)          */
+#endif
+#ifndef MAXT
 #define MAXT 3000        /* max number of errors                         */
+#endif
+#ifndef MAXGEN
 #define MAXGEN 100       /* max generators of the ideal E                */
+#endif
+#ifndef MAXGENUS
 #define MAXGENUS 1310006 /* max genus handled by the voting part         */
+#endif
 #define SGMAX (MAXB + MAXGENUS + 64)
 #define MAXTERM 64 /* EXTENSION_POINT: sparse curve term capacity   */
 #define MAXEDGE 32 /* EXTENSION_POINT: Newton polygon edge capacity */
