@@ -8,14 +8,22 @@ extern "C" {
 #endif
 
 /*
- * Table-based GF(2^m), m <= 12.
+ * Table-based GF(2^m), with a compile-time maximum of 14 by default.
  *
- * The context owns its tables: no heap allocation, global state, POSIX calls,
- * or RTOS dependency. Initialize one context before using it.
+ * The context owns fixed-size tables. There is no heap allocation, global
+ * mutable state, POSIX dependency, or RTOS dependency in this module.
+ *
+ * A context is about 96 KiB at UC_GF_MAX_M=14. Do not place it on a small
+ * task stack; use static storage or a deliberately managed memory region.
  */
 #ifndef UC_GF_MAX_M
-#define UC_GF_MAX_M 12u
+#define UC_GF_MAX_M 14u
 #endif
+
+#if UC_GF_MAX_M < 1u || UC_GF_MAX_M > 14u
+#error "UC_GF_MAX_M must be in the range 1..14"
+#endif
+
 #define UC_GF_MAX_ORDER ((1u << UC_GF_MAX_M) - 1u)
 #define UC_GF_TABLE_SIZE (2u * UC_GF_MAX_ORDER + 4u)
 
@@ -31,7 +39,7 @@ typedef struct {
     int initialized;
 } uc_gf_ctx;
 
-/* poly includes the x^m term, e.g. 0x13 for x^4+x+1. */
+/* poly includes the x^m term; 0x13 represents x^4+x+1. */
 int uc_gf_init(uc_gf_ctx *ctx, unsigned m, unsigned poly);
 uc_gf_elem uc_gf_add(uc_gf_elem a, uc_gf_elem b);
 int uc_gf_mul(const uc_gf_ctx *ctx, uc_gf_elem a, uc_gf_elem b,
