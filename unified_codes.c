@@ -21,6 +21,44 @@
 #include <string.h>
 #include <time.h>
 
+#ifdef UC_X68000
+/*
+ * Small ISO C replacements for POSIX strdup() and strtok_r().
+ * These are used only by the command-line parser in the X68000 build.
+ */
+static char *uc_x68000_strdup(const char *src)
+{
+  size_t n;
+  char *dst;
+  if (src == NULL) return NULL;
+  n = strlen(src) + 1u;
+  dst = (char *)malloc(n);
+  if (dst != NULL) memcpy(dst, src, n);
+  return dst;
+}
+
+static char *uc_x68000_strtok_r(char *str, const char *delim, char **saveptr)
+{
+  char *token;
+  if (saveptr == NULL || delim == NULL) return NULL;
+  if (str != NULL) *saveptr = str;
+  if (*saveptr == NULL) return NULL;
+  token = *saveptr + strspn(*saveptr, delim);
+  if (*token == '\\0') {
+    *saveptr = token;
+    return NULL;
+  }
+  *saveptr = token + strcspn(token, delim);
+  if (**saveptr != '\\0') {
+    **saveptr = '\\0';
+    ++(*saveptr);
+  }
+  return token;
+}
+#define strdup(s) uc_x68000_strdup(s)
+#define strtok_r(s, d, p) uc_x68000_strtok_r((s), (d), (p))
+#endif
+
 typedef uint16_t fe;
 
 /* EXTENSION_POINT: algorithmic/memory capacities. Raising m alone is not
@@ -35,14 +73,19 @@ typedef uint16_t fe;
 #define MAXORB 128 /* EXTENSION_POINT: place/orbit capacity          */
 
 static double now(void) {
+#ifdef UC_X68000
+  /* ISO C clock(): processor time, used as a portable timing fallback. */
+  return (double)clock() / (double)CLOCKS_PER_SEC;
+#else
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
+#endif
 }
 
-/* ================= GF(2^m), supported m <= 12 =================
- * EXTENSION_POINT: increase this bound only after auditing field tables,
- * point enumeration, integer widths, and memory limits. */
+/* ================= GF(2^m), supported m <= 14 =================
+ * The 16-bit field element type supports values through 2^14-1. Keep
+ * point enumeration, integer widths, and memory limits in mind. */
 static int FM, FS, FO;
 static unsigned FPOLY;
 static fe *gexp, *glog;
@@ -8641,14 +8684,19 @@ int noize_decode(int argc, char **argv, const uint16_t *received,
 
 typedef uint16_t fe;
 
-#define MAXM 12 /* GF(2^m), m <= 12 (fe is 16 bit)                      */
+#define MAXM 14 /* GF(2^m), m <= 14 (fe is 16 bit)                      */
 #define ET_PMAXD                                                               \
   1100 /* maximum polynomial degree (EXTENSION_POINT)           */
 
 static double now(void) {
+#ifdef UC_X68000
+  /* ISO C clock(): processor time, used as a portable timing fallback. */
+  return (double)clock() / (double)CLOCKS_PER_SEC;
+#else
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
+#endif
 }
 static void die(const char *f, ...) {
   va_list ap;
