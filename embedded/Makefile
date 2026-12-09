@@ -10,6 +10,8 @@
 CC = gcc
 CPPFLAGS = -Icore -Iport
 CFLAGS = -O2 -std=gnu99 -Wall -Wextra -Wno-unknown-pragmas
+# Initial bounded profile; adjust after measuring the actual X68000 RAM map.
+X68K_CPPFLAGS = -DMAXB=4096 -DMAXT=256 -DMAXGENUS=4096
 X68K_CFLAGS = -O2 -std=gnu99 -Wall -Wextra -Wno-unknown-pragmas -DUC_X68000
 LDLIBS = -lm
 
@@ -42,10 +44,10 @@ $(HOST_BIN): $(CORE_SRC) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -o $@ $(CORE_SRC) $(LDLIBS)
 
 $(X68K_OBJ): $(CORE_SRC) | $(BUILD_DIR)
-	$(CC) $(CPPFLAGS) $(X68K_CFLAGS) -c $(CORE_SRC) -o $@
+	$(CC) $(CPPFLAGS) $(X68K_CPPFLAGS) $(X68K_CFLAGS) -c $(CORE_SRC) -o $@
 
 $(X68K_BIN): $(CORE_SRC) | $(BUILD_DIR)
-	$(CC) $(CPPFLAGS) $(X68K_CFLAGS) -o $@ $(CORE_SRC) $(LDLIBS)
+	$(CC) $(CPPFLAGS) $(X68K_CPPFLAGS) $(X68K_CFLAGS) -o $@ $(CORE_SRC) $(LDLIBS)
 
 check: check-gf
 
