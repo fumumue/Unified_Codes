@@ -44,7 +44,26 @@ m68k-elf-gcc -O2 -std=gnu99 -Wall -Wextra \
 ITRON用IDEでは、上記のマクロ定義をプリプロセッサ設定へ、`-lm` 相当をリンク設定へ登録します。
 コンパイラがGNU C99の一部機能に対応していない場合は、ソース側の互換修正が別途必要です。
 
-## 3. ITRON移植についての重要な制限
+## 3. OS非依存のタスク入口
+
+追加した `embedded/port/uc_task.h` / `uc_task.c` は、OSタスクの中から呼び出す共通ライフサイクルです。ITRONのタスク生成APIそのものは呼びません。OS固有のタスクエントリ関数から `uc_task_entry(&ops, argument)` を呼びます。
+
+- `init`: タスク開始時に一度実行
+- `step`: 処理単位ごとに繰り返し実行。0で継続、正数で正常終了、負数でエラー
+- `wait`: 継続時の待機・休止フック。ITRON側ではイベント待ちや周期待ちなどを接続
+- `shutdown`: 初期化成功後、終了時に一度実行
+
+RTOSではCPUを占有しないよう、通常は `wait` を実装してください。
+
+単体テストの直接ビルド例：
+
+```sh
+gcc -std=c99 -Wall -Wextra -Iembedded/port \\
+  embedded/port/uc_task.c embedded/tests/task_test.c -o task_test
+./task_test
+```
+
+## 4. ITRON移植についての重要な制限
 
 現時点の `unified_codes.c` は、ITRONアプリケーションとして完成していません。
 コマンドライン引数、標準入出力、動的メモリ確保などを使用しています。
@@ -53,7 +72,7 @@ ITRONのタスク起動関数、メールボックス、メモリプール、周
 有限体モジュール `embedded/core/uc_gf.c` はヒープ、POSIX、OS APIに依存しない独立部品です。
 ただし `uc_gf_ctx` は最大設定で約96 KiBを使用するため、小さなタスクスタックには置かず、静的領域または専用メモリ領域に配置してください。
 
-## 4. まだ確認できていないこと
+## 5. まだ確認できていないこと
 
 - 特定のITRON製品・開発IDEでのビルド
 - 実機でのリンク・起動・実行
