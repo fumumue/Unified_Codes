@@ -26,40 +26,25 @@ static double ladd(double a, double b)
     if (z < -60.0) return h;
     return h + log(1.0 + exp(z * LN2)) / LN2;
 }
-static double l1m2(double x)
+/* Direct upper-tail sum avoids cancellation when the CDF is near one. */
+static double binom_tail_log2(unsigned n, unsigned t, double p)
 {
-    if (x >= 0.0) return -HUGE_VAL;
-    if (x < -60.0) return -exp(x * LN2) / LN2;
-    return log(1.0 - exp(x * LN2)) / LN2;
-}
-static int pu(const char *s, unsigned *v)
-{
-    char *e; unsigned long x;
-    errno = 0; x = strtoul(s, &e, 10);
-    if (errno || e == s || *e || x > 0xffffffffUL) return 0;
-    *v = (unsigned)x; return 1;
-}
-static int pp(const char *s, double *v)
-{
-    char *e; double x;
-    errno = 0; x = strtod(s, &e);
-    if (errno || e == s || *e || !(x >= 0.0 && x <= 1.0)) return 0;
-    *v = x; return 1;
-}
-/* log2 Pr[Binomial(n,p) <= t]. */
-static double binom_cdf_log2(unsigned n, unsigned t, double p)
-{
-    unsigned j; double lp, lq, term, sum;
-    if (t >= n || p == 0.0) return 0.0;
-    if (p == 1.0) return -HUGE_VAL;
+    unsigned j;
+    double lp, lq, term, sum;
+    if (t >= n || p == 0.0) return -HUGE_VAL;
+    if (p == 1.0) return 0.0;
     lp = log(p) / LN2; lq = log(1.0-p) / LN2;
-    term = n * lq; sum = term;
-    for (j=0; j<t; ++j) {
+    term = n * lq;
+    for (j=0; j<=t; ++j)
+        term += log((double)(n-j)/(double)(j+1U))/LN2 + lp-lq;
+    sum = term;
+    for (j=t+1U; j<n; ++j) {
         term += log((double)(n-j)/(double)(j+1U))/LN2 + lp-lq;
         sum = ladd(sum, term);
     }
     return sum > 0.0 ? 0.0 : sum;
 }
+
 /* Log-domain DP, O(n*d) time and O(d) memory. */
 static double outer_log2(unsigned n, unsigned d, double pe, double ps)
 {
@@ -145,7 +130,7 @@ int main(int argc,char **argv)
     if(cm) {
         if(in==0||in>MAX_INNER_N||id==0||id>in) { fputs("Invalid inner parameters.\n",stderr); return 2; }
         t=(id-1U)/2U;
-        li=l1m2(binom_cdf_log2(in,t,pc));
+        li=binom_tail_log2(in,t,pc);
         pe=li==-HUGE_VAL?0.0:exp(li*LN2); ps=0.0;
         printf("Inner BDD: n=%u, guaranteed d=%u, radius=%u; BSC p=%.12g\n",in,id,t,pc);
         printf("Inner block-failure upper bound: log2(p_error)=%.12g\n",li);
