@@ -233,7 +233,8 @@ int main(int argc, char **argv)
         } else if (!strcmp(argv[i], "--omega-r") && i + 1 < argc) {
             if (!parse_u32(argv[++i], &wr)) return 2;
         } else if (!strcmp(argv[i], "--omega-e") && i + 1 < argc) {
-            if (!parse_u32(argv[++i], &we)) return 2;\n            we_set = 1;
+            if (!parse_u32(argv[++i], &we)) return 2;
+            we_set = 1;
         } else if (!strcmp(argv[i], "--security-bits") && i + 1 < argc) {
             if (!parse_u32(argv[++i], &security)) return 2;
         } else if (!strcmp(argv[i], "--target-dfr") && i + 1 < argc) {
@@ -248,7 +249,8 @@ int main(int argc, char **argv)
         }
     }
 
-    if (!we_set) we = wr;\n    if (n == 0U || n > MAX_N || w > n || wr > n || we > n ||
+    if (!we_set) we = wr;
+    if (n == 0U || n > MAX_N || w > n || wr > n || we > n ||
         w > 1000U || wr > 1000U || we > 1000U ||
         security == 0U || security % 8U != 0U ||
         security / 8U >= RS_MAX || target == 0U || target > 10000U ||
