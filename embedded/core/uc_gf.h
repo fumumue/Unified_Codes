@@ -13,7 +13,9 @@ extern "C" {
  * The context owns its tables: no heap allocation, global state, POSIX calls,
  * or RTOS dependency. Initialize one context before using it.
  */
-#define UC_GF_MAX_M 12
+#ifndef UC_GF_MAX_M
+#define UC_GF_MAX_M 12u
+#endif
 #define UC_GF_MAX_ORDER ((1u << UC_GF_MAX_M) - 1u)
 #define UC_GF_TABLE_SIZE (2u * UC_GF_MAX_ORDER + 4u)
 
