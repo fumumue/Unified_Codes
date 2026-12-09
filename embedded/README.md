@@ -5,6 +5,42 @@ The initial target is the Sharp X68000 with a Motorola 68000 CPU and a GCC
 toolchain. The code is being separated into a portable algebraic core and
 platform-specific adapters.
 
+## Recommended target environment and toolchain
+
+- **CPU:** Motorola 68000, or a strictly compatible 68000/68010-class target.
+  The X68000's native 68000 instruction set is the baseline.
+- **Compiler:** a cross-GCC toolchain targeting the actual X68000 runtime ABI,
+  such as `m68k-unknown-elf-gcc` or the compiler provided by the X68000
+  toolchain you selected. Prefer the name and sysroot supplied by that
+  toolchain; the Makefile's `CC=...` override is not a universal compiler name.
+- **Suggested baseline flags:** `-m68000 -O2 -std=gnu99 -Wall -Wextra
+  -DUC_X68000`. Do not enable 68020/68030/68040 instructions unless the
+  hardware target is known to support them.
+- **Runtime:** confirm the C library, startup code, linker script, and
+  exception-vector setup before building. An RTOS adapter should provide
+  allocation, monotonic time, and logging through `embedded/port/uc_port.h`.
+- **Memory model:** leave enough stack for the task because large contexts and
+  tables must not be placed on a small task stack. Use static storage or a
+  dedicated memory region. A smaller `UC_GF_MAX_M` configuration is recommended
+  for memory-constrained targets.
+- **Integer and alignment:** verify target `int`, `long`, `size_t`, alignment,
+  endianness, and 64-bit support. The current source is conservative but has
+  not yet been ABI-verified on every 68000 toolchain.
+- **Floating point:** most arithmetic is integer-based, but the full application
+  includes `double`; the target libc/FPU software-float configuration must be
+  checked and can substantially affect code size and timing.
+- **RTOS:** use one RTOS consistently. The project is not automatically
+  thread-safe and uses dynamic allocation and global/static state. Do not
+  enable host OpenMP on 68000 builds; configure task ownership, mutexes, and
+  stack sizes explicitly.
+- **Verification:** host and target builds are not sufficient proof of hardware
+  compatibility. Perform at least a GF smoke test, an object/build-size check,
+  an emulator run if available, and a real X68000 run.
+
+The exact compiler executable, linker options, startup code, C runtime, and RTOS
+API vary by distribution and board. This branch does not yet claim a particular
+cross-toolchain or RTOS as officially supported.
+
 ## Build policy
 
 - Plain hand-written GNU Makefile; no Autoconf or Automake.
@@ -136,7 +172,7 @@ Important remaining work:
 
 1. The legacy decoder still has two separate global finite-field table implementations; they have not yet been replaced by the new `uc_gf_ctx` API.
 2. The decoder still uses dynamic allocation extensively. The X68000 build profile only reduces several large compile-time arrays; it does not yet provide a fully static-memory execution mode.
-3. The source contains OpenMP pragmas. The X68000 target does not enable OpenMP; GCC should ignore those pragmas with the configured warning suppression, and the parallel sections will not execute in parallel.
+3. The source contains OpenMP pragmas. The X68000 target does not enable OpenMP; GCC should ignore those pragmas with the configured warning suppression, and the parallel sections will not execute.
 4. Console output still uses the standard C I/O library. Human68k-specific console behavior and any RTOS task/interrupt integration remain separate tasks.
 5. No X68000 compiler build, link, emulator run, or hardware run has yet been independently verified.
 
