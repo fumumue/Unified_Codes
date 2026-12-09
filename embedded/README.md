@@ -8,12 +8,17 @@ this scaffold.
 
 - `port/uc_port.h`: small platform boundary for allocation, monotonic time,
   and logging.
+- `core/uc_gf.h`, `core/uc_gf.c`: standalone table-based GF(2^m) module
+  with caller-owned context and no heap allocation.
+- `tests/gf_test.c`: exhaustive inverse checks and distributivity checks for
+  GF(2^4), GF(2^6), GF(2^8), and GF(2^9).
 - `port/uc_port_posix.c`: POSIX host implementation used for development.
 - `tests/port_smoke.c`: smoke test for the boundary.
 - `Makefile`: builds and runs that test without OpenMP.
 
-The algorithm in `../unified_codes.c` has **not yet been split into a
-platform-independent core**. In particular, its direct use of
+The new finite-field module is separate, but the existing algorithm in
+`../unified_codes.c` has **not yet been migrated to use it**. The original
+source still owns its own global GF tables and routines. In particular, its direct use of
 `malloc/free`, `clock_gettime`, standard I/O, process exit, and global
 state still needs a controlled audit and refactor before it can be called
 RTOS-ready.
@@ -38,9 +43,11 @@ PASS: port allocation, release, clock and logging
 2. Move the finite-field and decoder routines behind a stable core API.
 3. Replace direct platform calls with the `uc_port_*` boundary where
    appropriate; keep algorithmic allocation limits explicit.
-4. Add a target-specific implementation of `uc_port.h` for the selected
+4. Replace the legacy GF globals/functions in `../unified_codes.c` with the
+   new context API, preserving output and regression behavior.
+5. Add a target-specific implementation of `uc_port.h` for the selected
    RTOS and toolchain.
-5. Add target builds, stack/RAM measurements, and deterministic regression
+6. Add target builds, stack/RAM measurements, and deterministic regression
    tests before claiming RTOS compatibility.
 
 ## RTOS adapter contract
