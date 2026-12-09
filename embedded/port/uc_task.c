@@ -18,6 +18,9 @@ int uc_task_entry(const uc_task_ops *ops, void *argument)
         if (result != 0) {
             break;
         }
+        if (ops->wait != 0) {
+            ops->wait(argument);
+        }
     }
 
     if (ops->shutdown != 0) {
