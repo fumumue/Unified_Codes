@@ -96,7 +96,7 @@ static double weight_enum_union_log2(const char *path, unsigned n,
         while(isspace((unsigned char)*q)) ++q;
         if(*q==0 || *q=='#') continue;
         if(sscanf(q,"%u %lf",&w,&count)!=2 || w==0 || w>n ||
-           !(count>0.0) || !isfinite(count) || w<=previous) {
+           !(count>=1.0) || floor(count)!=count || !isfinite(count) || w<=previous) {
             fclose(fp); return NAN;
         }
         if(*dmin==0) *dmin=w;
