@@ -213,9 +213,9 @@ int main(int argc, char **argv)
     unsigned security = 128U, target = 128U, ram_kb = 1024U, max_r = 8U;
     unsigned k1, r, n1;
     double pstar;
-    int i, found = 0;
+    int i, found = 0, we_set = 0;
     unsigned best_n1 = 0U, best_r = 0U;
-    double best_logdfr = 0.0;
+    double best_logdfr = 0.0, best_logpi = 0.0;
     unsigned long best_ram = 0UL, best_ops = 0UL;
     unsigned best_dist = 0U;
 
@@ -233,7 +233,7 @@ int main(int argc, char **argv)
         } else if (!strcmp(argv[i], "--omega-r") && i + 1 < argc) {
             if (!parse_u32(argv[++i], &wr)) return 2;
         } else if (!strcmp(argv[i], "--omega-e") && i + 1 < argc) {
-            if (!parse_u32(argv[++i], &we)) return 2;
+            if (!parse_u32(argv[++i], &we)) return 2;\n            we_set = 1;
         } else if (!strcmp(argv[i], "--security-bits") && i + 1 < argc) {
             if (!parse_u32(argv[++i], &security)) return 2;
         } else if (!strcmp(argv[i], "--target-dfr") && i + 1 < argc) {
@@ -248,11 +248,11 @@ int main(int argc, char **argv)
         }
     }
 
-    if (n == 0U || n > MAX_N || w > n || wr > n || we > n ||
+    if (!we_set) we = wr;\n    if (n == 0U || n > MAX_N || w > n || wr > n || we > n ||
         w > 1000U || wr > 1000U || we > 1000U ||
         security == 0U || security % 8U != 0U ||
         security / 8U >= RS_MAX || target == 0U || target > 10000U ||
-        ram_kb == 0U || max_r == 0U || max_r > MAX_R) {
+        ram_kb == 0U || ram_kb > 1048575U || max_r == 0U || max_r > MAX_R) {
         fputs("Invalid parameter range. Check n/weights/security/target/RAM/max-r.\n", stderr);
         return 2;
     }
@@ -279,7 +279,7 @@ int main(int argc, char **argv)
                 if (!found || n1 * r < best_n1 * best_r ||
                     (n1 * r == best_n1 * best_r && ops < best_ops)) {
                     found = 1;
-                    best_n1 = n1; best_r = r; best_logdfr = logdfr;
+                    best_n1 = n1; best_r = r; best_logdfr = logdfr; best_logpi = logpi;
                     best_ram = mem; best_ops = ops; best_dist = dist;
                 }
             }
