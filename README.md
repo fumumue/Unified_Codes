@@ -51,36 +51,23 @@ Reed--Muller 復号経路を使用します。
 
 ## ビルド
 
-`unified_codes.c` と `Makefile` をリポジトリのルートに置き、次を実行します。
+通常のデスクトップ環境では、Cコンパイラから直接ビルドできます。GNU Makeは必須ではありません。
 
-```sh
-# OpenMP を有効にしてビルド（既定）
-make
-
-# OpenMP を無効にしてビルド
-make OPENMP=
-
-# 生成した実行ファイルを削除
-make clean
-```
-
-Makefile を使わず直接ビルドする場合：
+OpenMPを使う場合：
 
 ```sh
 cc -O2 -std=gnu11 -Wall -Wextra -fopenmp \
   -o unified_codes unified_codes.c -lm
 ```
 
-OpenMP を使わない場合：
+OpenMPを使わない場合：
 
 ```sh
 cc -O2 -std=gnu11 -Wall -Wextra \
   -o unified_codes unified_codes.c -lm
 ```
 
-`make` の既定設定は `CC=cc`、`CFLAGS=-O2 -std=gnu11 -Wall -Wextra`、
-`OPENMP=-fopenmp`、`LDLIBS=-lm` です。必要に応じて `CC`、`CFLAGS`、
-`OPENMP`、`LDFLAGS`、`LDLIBS` を make のコマンドラインで上書きできます。
+組み込み・ITRON向けのビルドでは、IDEのプロジェクト設定またはコンパイラ・リンカの直接呼び出しを使用してください。GNU Make、Automake、Autoconfを前提としません。組み込みブランチ固有の手順は [embedded/BUILDING_NO_MAKE.md](embedded/BUILDING_NO_MAKE.md) を参照してください。
 
 未使用関数に関する警告が表示される場合があります。OpenMP を無効にした場合は、
 OpenMP プラグマを無視する警告も表示されます。いずれも警告であり、
