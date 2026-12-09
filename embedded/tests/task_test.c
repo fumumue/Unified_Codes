@@ -22,6 +22,11 @@ static int test_step(void *argument)
     return (state->steps == 3) ? 1 : 0;
 }
 
+static void test_wait(void *argument)
+{
+    (void)argument;
+}
+
 static void test_shutdown(void *argument)
 {
     test_state *state = (test_state *)argument;
@@ -31,7 +36,7 @@ static void test_shutdown(void *argument)
 int main(void)
 {
     const uc_task_ops ops = {
-        test_init, test_step, test_shutdown
+        test_init, test_step, test_wait, test_shutdown
     };
     test_state state;
     int result = uc_task_entry(&ops, &state);
