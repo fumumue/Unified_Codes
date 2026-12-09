@@ -16,6 +16,11 @@ this scaffold.
 - `tests/port_smoke.c`: smoke test for the boundary.
 - `Makefile`: builds and runs that test without OpenMP.
 
+The finite-field context uses fixed-size arrays. Its default context occupies
+roughly 24 KiB, so embedded targets should define `UC_GF_MAX_M` to the smallest
+field size they need (for example, `-DUC_GF_MAX_M=9`) and store the context in
+static or otherwise deliberately managed memory, not on a small task stack.
+
 The new finite-field module is separate, but the existing algorithm in
 `../unified_codes.c` has **not yet been migrated to use it**. The original
 source still owns its own global GF tables and routines. In particular, its direct use of
@@ -31,10 +36,15 @@ From the repository root:
 make -C embedded clean check
 ```
 
-Expected final line:
+Expected success lines include:
 
 ```
 PASS: port allocation, release, clock and logging
+PASS: GF(2^4), polynomial 0x13 (16 elements)
+PASS: GF(2^6), polynomial 0x43 (64 elements)
+PASS: GF(2^8), polynomial 0x11d (256 elements)
+PASS: GF(2^9), polynomial 0x211 (512 elements)
+PASS: all finite-field tests
 ```
 
 ## Planned porting sequence
