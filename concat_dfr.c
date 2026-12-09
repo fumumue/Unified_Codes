@@ -16,6 +16,7 @@
 #define LN2 0.69314718055994530942
 #define MAX_INNER_N 1000000U
 #define MAX_OUTER_N 65535U
+#define MAX_DP_CELLS 100000000UL
 
 static double ladd(double a, double b)
 {
@@ -134,8 +135,8 @@ int main(int argc,char **argv)
 #undef POPT
     }
     if(!hon||!hok||!hod||on==0||on>MAX_OUTER_N||ok==0||ok>on||
-       od==0||od>on||od>on-ok+1U) {
-        fputs("Outer parameters invalid: require 1<=K<=N and 1<=D<=N-K+1.\n",stderr); return 2;
+       od==0||od>on||od>on-ok+1U||on>MAX_DP_CELLS/od) {
+        fputs("Outer parameters invalid, or N*D exceeds the 100-million-step limit. Require 1<=K<=N and 1<=D<=N-K+1.\n",stderr); return 2;
     }
     cm=hin&&hid&&hpc&&!hpe&&!hps;
     dm=hpe&&!hin&&!hid&&!hpc;
@@ -149,10 +150,10 @@ int main(int argc,char **argv)
         pe=li==-HUGE_VAL?0.0:exp(li*LN2); ps=0.0;
         printf("Inner BDD: n=%u, guaranteed d=%u, radius=%u; BSC p=%.12g\n",in,id,t,pc);
         printf("Inner block-failure upper bound: log2(p_error)=%.12g\n",li);
-        puts("Model: conservative inner bound; errors beyond the guaranteed radius are counted as failures.");
+        puts("Model: conservative inner bound; errors beyond the guaranteed radius are counted as failures; strict outer BDD.");
     } else {
         if(pe+ps>1.0) { fputs("p-error + p-erasure must be <= 1.\n",stderr); return 2; }
-        puts("Model: supplied iid inner-decoder error/erasure probabilities.");
+        puts("Model: supplied iid inner-decoder error/erasure probabilities; strict outer BDD.");
     }
     ld=outer_log2(on,od,pe,ps);
     if(isnan(ld)) { fputs("DFR calculation failed (allocation/probability error).\n",stderr); return 1; }
