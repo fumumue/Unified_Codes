@@ -392,6 +392,17 @@ RSRM・Goppa との比較や連接符号のパラメータ最適化も行いま�
 Miura 曲線のエンジンは含まれていないため、`--suggest-param` で Miura 曲線を
 探索することはできません。
 
+## HQC-RMRS の理論 DFR とパラメータ探索
+
+`hqc_rmrs_dfr.c` は、複製 RM(1,7) 内符号と短縮 RS 外符号の連接符号について、HQC v5.1 の Model 1 に基づく理論 DFR 上界を計算し、目標 DFR と RAM 計画上限を満たす候補を探索します。固定重みから座標誤り確率を導き、内側 RM 符号の改良上界と外側 RS 符号の二項分布上界を組み合わせます。
+
+```sh
+make hqc_rmrs_dfr
+./hqc_rmrs_dfr --preset hqc1 --target-dfr 128 --ram-kb 1024 --max-r 8
+```
+
+HQC-3 / HQC-5 は `--preset hqc3` / `--preset hqc5` を指定します。モデルの前提、数式、RAM 見積りの範囲は [README_HQC_DFR_ja.md](README_HQC_DFR_ja.md) を参照してください。これは Model 1 の上界であり、v5.1 の公式パラメータ DFR に使われた相関 Model 2 や暗号安全性全体を評価するものではありません。
+
 ## 主なオプション
 
 オプションの全一覧と各符号固有の指定は、必ず実行ファイルのヘルプを参照してください。
