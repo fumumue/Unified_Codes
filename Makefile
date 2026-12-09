@@ -15,7 +15,7 @@ CFLAGS += -fopenmp
 LDFLAGS += -fopenmp
 endif
 
-all: moffet hqc_rmrs_dfr
+all: moffet hqc_rmrs_dfr concat_dfr
 
 moffet: moffet_hu_complete_integrated.c
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LDLIBS)
@@ -26,7 +26,13 @@ hqc_rmrs_dfr: hqc_rmrs_dfr.c
 hqc_rmrs_dfr-x68000: hqc_rmrs_dfr.c
 	$(X68K_CC) $(X68K_CFLAGS) $(X68K_LDFLAGS) -o hqc_rmrs_dfr_x68000 $< $(X68K_LDLIBS)
 
-clean:
-	rm -f moffet hqc_rmrs_dfr hqc_rmrs_dfr_x68000
+concat_dfr: concat_dfr.c
+	$(CC) -O2 -std=c99 -Wall -Wextra $(LDFLAGS) -o $@ $< $(LDLIBS)
 
-.PHONY: all clean hqc_rmrs_dfr-x68000
+concat_dfr-x68000: concat_dfr.c
+	$(X68K_CC) $(X68K_CFLAGS) $(X68K_LDFLAGS) -o concat_dfr_x68000 $< $(X68K_LDLIBS)
+
+clean:
+	rm -f moffet hqc_rmrs_dfr hqc_rmrs_dfr_x68000 concat_dfr concat_dfr_x68000
+
+.PHONY: all clean hqc_rmrs_dfr-x68000 concat_dfr-x68000
