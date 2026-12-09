@@ -109,13 +109,14 @@ static double weight_enum_union_log2(const char *path, unsigned n,
 }
 
 /* Log-domain DP, O(n*d) time and O(d) memory. */
-static double outer_log2(unsigned n, unsigned d, double pe, double ps)
+static double outer_log2(unsigned n, unsigned d, double lpe, double lps)
 {
-    double *a, *b, pok=1.0-pe-ps, le, ls, lk, fail=-HUGE_VAL;
+    double *a, *b, pe, ps, pok, le=lpe, ls=lps, lk, fail=-HUGE_VAL;
     unsigned i,s;
+    pe = lpe == -HUGE_VAL ? 0.0 : exp(lpe*LN2);
+    ps = lps == -HUGE_VAL ? 0.0 : exp(lps*LN2);
+    pok = 1.0-pe-ps;
     if (pok < 0.0) return NAN;
-    le = pe == 0.0 ? -HUGE_VAL : log(pe)/LN2;
-    ls = ps == 0.0 ? -HUGE_VAL : log(ps)/LN2;
     lk = pok == 0.0 ? -HUGE_VAL : log(pok)/LN2;
     a=(double *)malloc((size_t)d*sizeof(double));
     b=(double *)malloc((size_t)d*sizeof(double));
@@ -149,9 +150,11 @@ static void usage(const char *p)
          "\nChoose exactly one inner model:"
          "\n  --p-error P --p-erasure P"
          "\n      iid probabilities that one inner block becomes an error/erasure."
-         "\n  --inner-n N --inner-d D --channel-p P"\n         "\n  --inner-n N --inner-weight-file FILE --channel-p P"\n         "\n      Binary linear-code weight enumerator; ML pairwise union bound."
+         "\n  --inner-n N --inner-d D --channel-p P"
          "\n      BSC plus inner bounded-distance decoder, radius floor((D-1)/2)."
          "\n      All patterns beyond the guaranteed radius count as errors."
+         "\n  --inner-n N --inner-weight-file FILE --channel-p P"
+         "\n      Binary linear-code weight enumerator; ML pairwise union bound."
          "\nExamples:"
          "\n  concat_dfr --outer-n 100 --outer-k 80 --outer-d 21"
          "\n    --p-error 1e-5 --p-erasure 2e-6"
@@ -162,7 +165,7 @@ static void usage(const char *p)
 int main(int argc,char **argv)
 {
     unsigned on=0,ok=0,od=0,in=0,id=0,t,dmin=0;
-    double pe=-1.0,ps=0.0,pc=-1.0,li=0.0,ld;
+    double pe=-1.0,ps=0.0,pc=-1.0,li=0.0,ld,lpe,lps;
     int hon=0,hok=0,hod=0,hin=0,hid=0,hpc=0,hpe=0,hps=0;
     const char *weight_file=NULL;
     int i,cm,wm,dm;
@@ -213,7 +216,10 @@ int main(int argc,char **argv)
         if(pe+ps>1.0) { fputs("p-error + p-erasure must be <= 1.\n",stderr); return 2; }
         puts("Model: supplied iid inner-decoder error/erasure probabilities; strict outer BDD.");
     }
-    ld=outer_log2(on,od,pe,ps);
+    lpe=pe==0.0?-HUGE_VAL:log(pe)/LN2;
+    lps=ps==0.0?-HUGE_VAL:log(ps)/LN2;
+    if(cm||wm) lpe=li;
+    ld=outer_log2(on,od,lpe,lps);
     if(isnan(ld)) { fputs("DFR calculation failed (allocation/probability error).\n",stderr); return 1; }
     printf("Outer code: n=%u, k=%u, guaranteed d=%u\n",on,ok,od);
     printf("Outer correction condition: 2*errors + erasures < %u\n",od);
