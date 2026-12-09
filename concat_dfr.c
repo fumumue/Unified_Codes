@@ -7,6 +7,7 @@
  * mode, patterns beyond the guaranteed inner radius are all counted as
  * failures, so the concatenated result is a conservative upper bound.
  */
+#include <ctype.h>
 #include <errno.h>
 #include <math.h>
 #include <stdio.h>
@@ -61,6 +62,52 @@ static double binom_tail_log2(unsigned n, unsigned t, double p)
     return sum > 0.0 ? 0.0 : sum;
 }
 
+/* ML pairwise union bound from a binary linear code's weight enumerator. */
+static double binom_ge_log2(unsigned n, unsigned first, double p)
+{
+    unsigned j;
+    double lp, lq, term, sum;
+    if (first > n || p == 0.0) return -HUGE_VAL;
+    if (p == 1.0) return 0.0;
+    lp=log(p)/LN2; lq=log(1.0-p)/LN2;
+    term=n*lq;
+    for(j=0;j<first;++j)
+        term += log((double)(n-j)/(double)(j+1U))/LN2 + lp-lq;
+    sum=term;
+    for(j=first;j<n;++j) {
+        term += log((double)(n-j)/(double)(j+1U))/LN2 + lp-lq;
+        sum=ladd(sum,term);
+    }
+    return sum>0.0?0.0:sum;
+}
+static double weight_enum_union_log2(const char *path, unsigned n,
+                                     double p, unsigned *dmin)
+{
+    FILE *fp;
+    char line[256], *q;
+    unsigned w, previous=0;
+    double count, sum=-HUGE_VAL;
+    *dmin=0;
+    if(p>0.5) return NAN;
+    fp=fopen(path,"r");
+    if(!fp) return NAN;
+    while(fgets(line,sizeof(line),fp)) {
+        q=line;
+        while(isspace((unsigned char)*q)) ++q;
+        if(*q==0 || *q=='#') continue;
+        if(sscanf(q,"%u %lf",&w,&count)!=2 || w==0 || w>n ||
+           !(count>0.0) || !isfinite(count) || w<=previous) {
+            fclose(fp); return NAN;
+        }
+        if(*dmin==0) *dmin=w;
+        previous=w;
+        sum=ladd(sum,log(count)/LN2+binom_ge_log2(w,(w+1U)/2U,p));
+    }
+    if(ferror(fp)) { fclose(fp); return NAN; }
+    fclose(fp);
+    return sum>0.0?0.0:sum;
+}
+
 /* Log-domain DP, O(n*d) time and O(d) memory. */
 static double outer_log2(unsigned n, unsigned d, double pe, double ps)
 {
@@ -102,7 +149,7 @@ static void usage(const char *p)
          "\nChoose exactly one inner model:"
          "\n  --p-error P --p-erasure P"
          "\n      iid probabilities that one inner block becomes an error/erasure."
-         "\n  --inner-n N --inner-d D --channel-p P"
+         "\n  --inner-n N --inner-d D --channel-p P"\n         "\n  --inner-n N --inner-weight-file FILE --channel-p P"\n         "\n      Binary linear-code weight enumerator; ML pairwise union bound."
          "\n      BSC plus inner bounded-distance decoder, radius floor((D-1)/2)."
          "\n      All patterns beyond the guaranteed radius count as errors."
          "\nExamples:"
@@ -114,10 +161,11 @@ static void usage(const char *p)
 }
 int main(int argc,char **argv)
 {
-    unsigned on=0,ok=0,od=0,in=0,id=0,t;
+    unsigned on=0,ok=0,od=0,in=0,id=0,t,dmin=0;
     double pe=-1.0,ps=0.0,pc=-1.0,li=0.0,ld;
     int hon=0,hok=0,hod=0,hin=0,hid=0,hpc=0,hpe=0,hps=0;
-    int i,cm,dm;
+    const char *weight_file=NULL;
+    int i,cm,wm,dm;
     for(i=1;i<argc;++i) {
         if(!strcmp(argv[i],"--help")||!strcmp(argv[i],"-h")) { usage(argv[0]); return 0; }
 #define UOPT(name,flag,var) if(!strcmp(argv[i],name)&&i+1<argc){flag=pu(argv[++i],&var);if(!flag)return 2;}
@@ -130,6 +178,7 @@ int main(int argc,char **argv)
         else POPT("--channel-p",hpc,pc)
         else POPT("--p-error",hpe,pe)
         else POPT("--p-erasure",hps,ps)
+        else if(!strcmp(argv[i],"--inner-weight-file")&&i+1<argc) { weight_file=argv[++i]; if(!*weight_file)return 2; }
         else { fprintf(stderr,"Unknown/incomplete option: %s\n",argv[i]); usage(argv[0]); return 2; }
 #undef UOPT
 #undef POPT
@@ -138,9 +187,10 @@ int main(int argc,char **argv)
        od==0||od>on||od>on-ok+1U||on>MAX_DP_CELLS/od) {
         fputs("Outer parameters invalid, or N*D exceeds the 100-million-step limit. Require 1<=K<=N and 1<=D<=N-K+1.\n",stderr); return 2;
     }
-    cm=hin&&hid&&hpc&&!hpe&&!hps;
-    dm=hpe&&!hin&&!hid&&!hpc;
-    if(cm==dm||(hps&&!hpe)||(hpe&&hin)||(hpc&&!hin)) {
+    cm=hin&&hid&&hpc&&!hpe&&!hps&&!weight_file;
+    wm=hin&&weight_file&&hpc&&!hid&&!hpe&&!hps;
+    dm=hpe&&!hin&&!hid&&!hpc&&!weight_file;
+    if((cm+wm+dm)!=1||(hps&&!hpe)) {
         fputs("Choose exactly one complete inner model; use --help.\n",stderr); return 2;
     }
     if(cm) {
@@ -151,6 +201,14 @@ int main(int argc,char **argv)
         printf("Inner BDD: n=%u, guaranteed d=%u, radius=%u; BSC p=%.12g\n",in,id,t,pc);
         printf("Inner block-failure upper bound: log2(p_error)=%.12g\n",li);
         puts("Model: conservative inner bound; errors beyond the guaranteed radius are counted as failures; strict outer BDD.");
+    } else if(wm) {
+        if(in==0||in>MAX_INNER_N||pc>0.5) { fputs("Weight-enumerator mode requires inner-n and BSC p <= 0.5.\n",stderr); return 2; }
+        li=weight_enum_union_log2(weight_file,in,pc,&dmin);
+        if(isnan(li)||dmin==0) { fputs("Could not read a valid weight enumerator file.\n",stderr); return 2; }
+        pe=li==-HUGE_VAL?0.0:exp(li*LN2); ps=0.0;
+        printf("Inner binary linear code: n=%u, minimum weight=%u; BSC p=%.12g\n",in,dmin,pc);
+        printf("Inner ML pairwise union bound: log2(p_error) <= %.12g\n",li);
+        puts("Model: binary linear-code weight enumerator and ML union bound; strict outer BDD.");
     } else {
         if(pe+ps>1.0) { fputs("p-error + p-erasure must be <= 1.\n",stderr); return 2; }
         puts("Model: supplied iid inner-decoder error/erasure probabilities; strict outer BDD.");
