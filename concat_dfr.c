@@ -1,0 +1,169 @@
+/*
+ * concat_dfr.c - generic two-level concatenated-code DFR calculator.
+ * C99; no assumptions about RM/RS/BCH/Goppa/AG code families.
+ *
+ * Outer BDD succeeds iff 2*errors + erasures < d_out.
+ * The outer DFR is exact for iid inner-block outcomes. In BSC/inner-BDD
+ * mode, patterns beyond the guaranteed inner radius are all counted as
+ * failures, so the concatenated result is a conservative upper bound.
+ */
+#include <errno.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define LN2 0.69314718055994530942
+#define MAX_INNER_N 1000000U
+#define MAX_OUTER_N 65535U
+
+static double ladd(double a, double b)
+{
+    double h, l, z;
+    if (a == -HUGE_VAL) return b;
+    if (b == -HUGE_VAL) return a;
+    h = a > b ? a : b; l = a > b ? b : a; z = l - h;
+    if (z < -60.0) return h;
+    return h + log(1.0 + exp(z * LN2)) / LN2;
+}
+static double l1m2(double x)
+{
+    if (x >= 0.0) return -HUGE_VAL;
+    if (x < -60.0) return -exp(x * LN2) / LN2;
+    return log(1.0 - exp(x * LN2)) / LN2;
+}
+static int pu(const char *s, unsigned *v)
+{
+    char *e; unsigned long x;
+    errno = 0; x = strtoul(s, &e, 10);
+    if (errno || e == s || *e || x > 0xffffffffUL) return 0;
+    *v = (unsigned)x; return 1;
+}
+static int pp(const char *s, double *v)
+{
+    char *e; double x;
+    errno = 0; x = strtod(s, &e);
+    if (errno || e == s || *e || !(x >= 0.0 && x <= 1.0)) return 0;
+    *v = x; return 1;
+}
+/* log2 Pr[Binomial(n,p) <= t]. */
+static double binom_cdf_log2(unsigned n, unsigned t, double p)
+{
+    unsigned j; double lp, lq, term, sum;
+    if (t >= n || p == 0.0) return 0.0;
+    if (p == 1.0) return -HUGE_VAL;
+    lp = log(p) / LN2; lq = log(1.0-p) / LN2;
+    term = n * lq; sum = term;
+    for (j=0; j<t; ++j) {
+        term += log((double)(n-j)/(double)(j+1U))/LN2 + lp-lq;
+        sum = ladd(sum, term);
+    }
+    return sum > 0.0 ? 0.0 : sum;
+}
+/* Log-domain DP, O(n*d) time and O(d) memory. */
+static double outer_log2(unsigned n, unsigned d, double pe, double ps)
+{
+    double *a, *b, pok=1.0-pe-ps, le, ls, lk, fail=-HUGE_VAL;
+    unsigned i,s;
+    if (pok < 0.0) return NAN;
+    le = pe == 0.0 ? -HUGE_VAL : log(pe)/LN2;
+    ls = ps == 0.0 ? -HUGE_VAL : log(ps)/LN2;
+    lk = pok == 0.0 ? -HUGE_VAL : log(pok)/LN2;
+    a=(double *)malloc((size_t)d*sizeof(double));
+    b=(double *)malloc((size_t)d*sizeof(double));
+    if (!a || !b) { free(a); free(b); return NAN; }
+    for(s=0;s<d;++s) a[s]=-HUGE_VAL;
+    a[0]=0.0;
+    for(i=0;i<n;++i) {
+        double nf=fail;
+        for(s=0;s<d;++s) b[s]=-HUGE_VAL;
+        for(s=0;s<d;++s) if(a[s]!=-HUGE_VAL) {
+            if(lk!=-HUGE_VAL) b[s]=ladd(b[s],a[s]+lk);
+            if(ls!=-HUGE_VAL) {
+                if(s+1U<d) b[s+1U]=ladd(b[s+1U],a[s]+ls);
+                else nf=ladd(nf,a[s]+ls);
+            }
+            if(le!=-HUGE_VAL) {
+                if(s+2U<d) b[s+2U]=ladd(b[s+2U],a[s]+le);
+                else nf=ladd(nf,a[s]+le);
+            }
+        }
+        fail=nf;
+        { double *q=a; a=b; b=q; }
+    }
+    free(a); free(b); return fail;
+}
+static void usage(const char *p)
+{
+    printf("Usage: %s --outer-n N --outer-k K --outer-d D [inner model]\n",p);
+    puts("\nOuter parameters (required): --outer-n N --outer-k K --outer-d D"
+         "\n  D is the actual guaranteed minimum distance, not inferred from N,K."
+         "\nChoose exactly one inner model:"
+         "\n  --p-error P --p-erasure P"
+         "\n      iid probabilities that one inner block becomes an error/erasure."
+         "\n  --inner-n N --inner-d D --channel-p P"
+         "\n      BSC plus inner bounded-distance decoder, radius floor((D-1)/2)."
+         "\n      All patterns beyond the guaranteed radius count as errors."
+         "\nExamples:"
+         "\n  concat_dfr --outer-n 100 --outer-k 80 --outer-d 21"
+         "\n    --p-error 1e-5 --p-erasure 2e-6"
+         "\n  concat_dfr --outer-n 100 --outer-k 80 --outer-d 21"
+         "\n    --inner-n 63 --inner-d 11 --channel-p 0.01"
+         "\nOutput includes log2(DFR); this avoids underflow for tiny probabilities.");
+}
+int main(int argc,char **argv)
+{
+    unsigned on=0,ok=0,od=0,in=0,id=0,t;
+    double pe=-1.0,ps=0.0,pc=-1.0,li=0.0,ld;
+    int hon=0,hok=0,hod=0,hin=0,hid=0,hpc=0,hpe=0,hps=0;
+    int i,cm,dm;
+    for(i=1;i<argc;++i) {
+        if(!strcmp(argv[i],"--help")||!strcmp(argv[i],"-h")) { usage(argv[0]); return 0; }
+#define UOPT(name,flag,var) if(!strcmp(argv[i],name)&&i+1<argc){flag=pu(argv[++i],&var);if(!flag)return 2;}
+#define POPT(name,flag,var) if(!strcmp(argv[i],name)&&i+1<argc){flag=pp(argv[++i],&var);if(!flag)return 2;}
+        UOPT("--outer-n",hon,on)
+        else UOPT("--outer-k",hok,ok)
+        else UOPT("--outer-d",hod,od)
+        else UOPT("--inner-n",hin,in)
+        else UOPT("--inner-d",hid,id)
+        else POPT("--channel-p",hpc,pc)
+        else POPT("--p-error",hpe,pe)
+        else POPT("--p-erasure",hps,ps)
+        else { fprintf(stderr,"Unknown/incomplete option: %s\n",argv[i]); usage(argv[0]); return 2; }
+#undef UOPT
+#undef POPT
+    }
+    if(!hon||!hok||!hod||on==0||on>MAX_OUTER_N||ok==0||ok>on||
+       od==0||od>on||od>on-ok+1U) {
+        fputs("Outer parameters invalid: require 1<=K<=N and 1<=D<=N-K+1.\n",stderr); return 2;
+    }
+    cm=hin&&hid&&hpc&&!hpe&&!hps;
+    dm=hpe&&!hin&&!hid&&!hpc;
+    if(cm==dm||(hps&&!hpe)||(hpe&&hin)||(hpc&&!hin)) {
+        fputs("Choose exactly one complete inner model; use --help.\n",stderr); return 2;
+    }
+    if(cm) {
+        if(in==0||in>MAX_INNER_N||id==0||id>in) { fputs("Invalid inner parameters.\n",stderr); return 2; }
+        t=(id-1U)/2U;
+        li=l1m2(binom_cdf_log2(in,t,pc));
+        pe=li==-HUGE_VAL?0.0:exp(li*LN2); ps=0.0;
+        printf("Inner BDD: n=%u, guaranteed d=%u, radius=%u; BSC p=%.12g\n",in,id,t,pc);
+        printf("Inner block-failure upper bound: log2(p_error)=%.12g\n",li);
+        puts("Model: conservative inner bound; errors beyond the guaranteed radius are counted as failures.");
+    } else {
+        if(pe+ps>1.0) { fputs("p-error + p-erasure must be <= 1.\n",stderr); return 2; }
+        puts("Model: supplied iid inner-decoder error/erasure probabilities.");
+    }
+    ld=outer_log2(on,od,pe,ps);
+    if(isnan(ld)) { fputs("DFR calculation failed (allocation/probability error).\n",stderr); return 1; }
+    printf("Outer code: n=%u, k=%u, guaranteed d=%u\n",on,ok,od);
+    printf("Outer correction condition: 2*errors + erasures < %u\n",od);
+    printf("Inner p_error=%.12g, p_erasure=%.12g\n",pe,ps);
+    if(ld==-HUGE_VAL) puts("DFR=0; log2(DFR)=-infinity");
+    else {
+        printf("log2(DFR)=%.12g\n",ld);
+        if(ld>-1020.0) printf("DFR=%.12g\n",exp(ld*LN2));
+        else puts("DFR is below the normal double-precision display range.");
+    }
+    return 0;
+}
