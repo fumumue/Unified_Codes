@@ -22,7 +22,7 @@ int uc_gf_init(uc_gf_ctx *ctx, unsigned m, unsigned poly)
     }
     memset(ctx, 0, sizeof(*ctx));
 
-    if (m == 0 || m > UC_GF_MAX_M) {
+    if (m == 0u || m > UC_GF_MAX_M) {
         return -1;
     }
 
@@ -41,12 +41,12 @@ int uc_gf_init(uc_gf_ctx *ctx, unsigned m, unsigned poly)
     ctx->primitive_poly = poly;
 
     x = 1u;
-    for (i = 0; i < order; ++i) {
+    for (i = 0u; i < order; ++i) {
         if (x == 0u || x >= size) {
             memset(ctx, 0, sizeof(*ctx));
             return -1;
         }
-        /* Repetition before order elements means alpha is not primitive. */
+        /* A repeated value before 'order' entries means x is not primitive. */
         if (i != 0u && x == 1u) {
             memset(ctx, 0, sizeof(*ctx));
             return -1;
@@ -69,7 +69,7 @@ int uc_gf_init(uc_gf_ctx *ctx, unsigned m, unsigned poly)
     for (i = order; i < 2u * order + 4u; ++i) {
         ctx->exp[i] = ctx->exp[i - order];
     }
-    ctx->log[0] = 0;
+    ctx->log[0] = 0u;
     ctx->initialized = 1;
     return 0;
 }
@@ -109,8 +109,7 @@ int uc_gf_div(const uc_gf_ctx *ctx, uc_gf_elem a, uc_gf_elem b,
         return 0;
     }
 
-    e = (unsigned)ctx->log[a] + ctx->order -
-        (unsigned)ctx->log[b];
+    e = (unsigned)ctx->log[a] + ctx->order - (unsigned)ctx->log[b];
     *out = ctx->exp[e % ctx->order];
     return 0;
 }
