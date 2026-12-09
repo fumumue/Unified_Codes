@@ -26,6 +26,21 @@ static double ladd(double a, double b)
     if (z < -60.0) return h;
     return h + log(1.0 + exp(z * LN2)) / LN2;
 }
+static int pu(const char *s, unsigned *v)
+{
+    char *e; unsigned long x;
+    errno = 0; x = strtoul(s, &e, 10);
+    if (errno || e == s || *e || x > 0xffffffffUL) return 0;
+    *v = (unsigned)x; return 1;
+}
+static int pp(const char *s, double *v)
+{
+    char *e; double x;
+    errno = 0; x = strtod(s, &e);
+    if (errno || e == s || *e || !(x >= 0.0 && x <= 1.0)) return 0;
+    *v = x; return 1;
+}
+
 /* Direct upper-tail sum avoids cancellation when the CDF is near one. */
 static double binom_tail_log2(unsigned n, unsigned t, double p)
 {
