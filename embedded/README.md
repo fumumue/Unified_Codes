@@ -1,71 +1,101 @@
-# Unified Codes: embedded port scaffold
+# Unified Codes — X68000 / 68000 port
 
-This directory is the **first portability step**, not a completed RTOS port.
-The original root-level programs and the `main` branch are not changed by
-this scaffold.
+This is the embedded-port development area for the Unified_Codes project.
+The initial target is the Sharp X68000 with a Motorola 68000 CPU and a GCC
+toolchain. The code is being separated into a portable algebraic core and
+platform-specific adapters.
 
-## Current state
+## Build policy
 
-- `port/uc_port.h`: small platform boundary for allocation, monotonic time,
-  and logging.
-- `core/uc_gf.h`, `core/uc_gf.c`: standalone table-based GF(2^m) module
-  with caller-owned context and no heap allocation.
-- `tests/gf_test.c`: exhaustive inverse checks and distributivity checks for
-  GF(2^4), GF(2^6), GF(2^8), and GF(2^9).
-- `port/uc_port_posix.c`: POSIX host implementation used for development.
-- `tests/port_smoke.c`: smoke test for the boundary.
-- `Makefile`: builds and runs that test without OpenMP.
+- Plain hand-written GNU Makefile; no Autoconf or Automake.
+- The finite-field core is written to the C89 language subset.
+- Use the X68000 GCC executable by overriding `CC` on the make command line.
+- The POSIX adapter is only a host-development aid; it is not the X68000 port.
+- No claim of X68000 hardware testing is made until an actual target build and
+  run have been performed.
 
-The finite-field context uses fixed-size arrays. Its default context occupies
-roughly 24 KiB, so embedded targets should define `UC_GF_MAX_M` to the smallest
-field size they need (for example, `-DUC_GF_MAX_M=9`) and store the context in
-static or otherwise deliberately managed memory, not on a small task stack.
+## Current finite-field module
 
-The new finite-field module is separate, but the existing algorithm in
-`../unified_codes.c` has **not yet been migrated to use it**. The original
-source still owns its own global GF tables and routines. In particular, its direct use of
-`malloc/free`, `clock_gettime`, standard I/O, process exit, and global
-state still needs a controlled audit and refactor before it can be called
-RTOS-ready.
+`core/uc_gf.c` and `core/uc_gf.h` implement table-based GF(2^m) arithmetic.
+The default compile-time maximum is `UC_GF_MAX_M=14`.
 
-## Host test
+Supported field degrees are:
 
-From the repository root:
+- `1 <= m <= 14`: accepted, provided the supplied polynomial is primitive.
+- `m = 15` or larger: rejected at initialization (and values above the
+  configured compile-time maximum are rejected by the header).
+
+Verified primitive-polynomial test cases:
+
+| Field | Polynomial | Hex |
+|---|---|---:|
+| GF(2^4) | x^4 + x + 1 | 0x13 |
+| GF(2^6) | x^6 + x + 1 | 0x43 |
+| GF(2^8) | x^8 + x^4 + x^3 + x^2 + 1 | 0x11d |
+| GF(2^9) | x^9 + x^4 + 1 | 0x211 |
+| GF(2^13) | x^13 + x^4 + x^3 + x + 1 | 0x201b |
+| GF(2^14) | x^14 + x^10 + x^6 + x + 1 | 0x4443 |
+
+The test checks every nonzero element's inverse and uses deterministic
+commutativity/distributivity samples. Pairwise exhaustive testing at m=14
+would require more than 268 million pairs, so it is intentionally not used
+for the default target test.
+
+## Memory note
+
+At the default maximum m=14, one `uc_gf_ctx` is approximately 96 KiB
+(the exact size depends on the compiler's structure alignment). Do not put
+this object on a small task stack. Prefer static storage or a dedicated
+memory region. A smaller build can reduce the table footprint, for example:
 
 ```sh
-make -C embedded clean check
+make clean check-gf CPPFLAGS="-Icore -Iport -DUC_GF_MAX_M=9"
 ```
 
-Expected success lines include:
+The field-degree limit is a maximum, not a requirement: a build configured
+with a smaller `UC_GF_MAX_M` cannot initialize larger fields.
 
+## Host build and test
+
+With a normal host GCC:
+
+```sh
+make clean check
 ```
-PASS: port allocation, release, clock and logging
-PASS: GF(2^4), polynomial 0x13 (16 elements)
-PASS: GF(2^6), polynomial 0x43 (64 elements)
-PASS: GF(2^8), polynomial 0x11d (256 elements)
-PASS: GF(2^9), polynomial 0x211 (512 elements)
-PASS: all finite-field tests
+
+The default `all` target builds only the C89 finite-field test. The POSIX
+smoke test is optional:
+
+```sh
+make check-port
 ```
 
-## Planned porting sequence
+## X68000 toolchain
 
-1. Inventory OS/compiler dependencies in the existing C source.
-2. Move the finite-field and decoder routines behind a stable core API.
-3. Replace direct platform calls with the `uc_port_*` boundary where
-   appropriate; keep algorithmic allocation limits explicit.
-4. Replace the legacy GF globals/functions in `../unified_codes.c` with the
-   new context API, preserving output and regression behavior.
-5. Add a target-specific implementation of `uc_port.h` for the selected
-   RTOS and toolchain.
-6. Add target builds, stack/RAM measurements, and deterministic regression
-   tests before claiming RTOS compatibility.
+The exact GCC command name and runtime/linker options depend on the installed
+X68000 GCC distribution. Once that executable is identified, use:
 
-## RTOS adapter contract
+```sh
+make clean check-gf CC=YOUR_X68000_GCC
+```
 
-An RTOS implementation should provide the same four functions. For example,
-the allocator may use the RTOS heap only if that heap is enabled and sized
-appropriately; the clock should convert the RTOS tick counter to milliseconds
-without overflow; logging should route to the device's chosen diagnostic
-channel.
+This compiles the finite-field module and test with the selected compiler.
+Running the resulting executable still requires the matching X68000 runtime
+or emulator environment.
 
-No particular RTOS, MCU, driver, or communication protocol is assumed yet.
+## Important scope boundary
+
+This commit updates the standalone finite-field component only. The original
+root-level `unified_codes.c` has not yet been refactored to call this API.
+The AG-code decoders, large work arrays, POSIX timing, console I/O, and
+process-exit paths remain to be audited and migrated. This is a first
+compilable building block, not a completed X68000 decoder or RTOS port.
+
+## Next steps
+
+1. Build and run the GF test with host GCC.
+2. Build the same test with the installed X68000 GCC.
+3. Record target ABI, integer sizes, memory map, and runtime constraints.
+4. Add a platform adapter for the selected X68000 environment/RTOS.
+5. Migrate the original decoder's GF operations to this context API.
+6. Add bounded-memory decoder tests and measure execution time on target.
