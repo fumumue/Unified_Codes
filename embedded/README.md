@@ -52,7 +52,7 @@ int main(void)
         return 1;
     }
 
-    printf("3 * 5 = %u in GF(2^4)\\n", (unsigned)product);
+    printf("3 * 5 = %u in GF(2^4)\n", (unsigned)product);
     return 0;
 }
 ```
