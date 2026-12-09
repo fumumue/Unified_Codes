@@ -297,7 +297,7 @@ int main(int argc, char **argv)
     puts("\nBest candidate (maximum code rate among candidates meeting the limits):");
     printf("  Inner code             duplicated RM(1,7), r=%u, [n2=%u,k2=8,d2=%u]\n",
            best_r, 128U * best_r, 64U * best_r);
-    printf("  Inner RM DFR upper bound 2^(%.6f)\\n", best_logpi);
+    printf("  Inner RM DFR upper bound 2^(%.6f)\n", best_logpi);
     printf("  Outer code             shortened RS[n1=%u,k1=%u,d1=%u] over GF(256)\n",
            best_n1, k1, best_n1 - k1 + 1U);
     printf("  RS correction radius   t1=%u symbol errors\n", (best_n1 - k1) / 2U);
