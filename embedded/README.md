@@ -8,7 +8,7 @@ platform-specific adapters.
 ## Build policy
 
 - Plain hand-written GNU Makefile; no Autoconf or Automake.
-- The finite-field core is written to the C89 language subset.
+- The standalone finite-field module uses conservative C syntax. The full unified decoder uses GNU C99 features.
 - Use the X68000 GCC executable by overriding `CC` on the make command line.
 - The POSIX adapter is only a host-development aid; it is not the X68000 port.
 - No claim of X68000 hardware testing is made until an actual target build and
@@ -73,15 +73,34 @@ make check-port
 ## X68000 toolchain
 
 The exact GCC command name and runtime/linker options depend on the installed
-X68000 GCC distribution. Once that executable is identified, use:
+X68000 GCC distribution. The full application uses GNU C99 features (for
+example, declarations in for-loop initializers); it is not a C89 program.
+
+Compile the full source to an object first:
 
 ```sh
-make clean check-gf CC=YOUR_X68000_GCC
+make clean x68000-obj CC=YOUR_X68000_GCC
 ```
 
-This compiles the finite-field module and test with the selected compiler.
-Running the resulting executable still requires the matching X68000 runtime
-or emulator environment.
+Attempt a complete link with:
+
+```sh
+make x68000 CC=YOUR_X68000_GCC
+```
+
+The X68000 profile currently sets MAXB=4096, MAXT=256, and MAXGENUS=4096
+to avoid the very large desktop defaults. These are provisional compile-time
+capacity limits, not a guarantee that the resulting program fits a particular
+X68000 memory configuration. The actual RAM map, linker script, C library,
+stack size, and available memory must be checked before running it.
+
+With UC_X68000 defined, the source uses ISO C clock() for timing instead of
+POSIX clock_gettime(), and supplies local ISO C implementations for the
+strdup() and strtok_r() functions used by its command-line parser. The clock()
+result measures processor time rather than monotonic wall-clock time.
+
+The POSIX adapter remains host-only. This change does not yet provide a
+Human68k console adapter, device drivers, or an RTOS scheduler integration.
 
 ## Important scope boundary
 
@@ -99,3 +118,26 @@ compilable building block, not a completed X68000 decoder or RTOS port.
 4. Add a platform adapter for the selected X68000 environment/RTOS.
 5. Migrate the original decoder's GF operations to this context API.
 6. Add bounded-memory decoder tests and measure execution time on target.
+
+
+## Main decoder migration status
+
+The embedded branch now contains a first X68000-oriented build path for the actual top-level `unified_codes.c`, not just the standalone field test.
+
+Changes made to the main source on this branch:
+
+- Added `UC_X68000` timing fallback using ISO C `clock()`.
+- Added local ISO C `strdup()` and `strtok_r()` compatibility helpers for the command-line parser when building with `UC_X68000`.
+- Raised the classical-code engine's `MAXM` limit from 12 to 14.
+- Made `MAXB`, `MAXT`, and `MAXGENUS` overridable at compile time.
+- Added host and X68000 build targets to the hand-written Makefile.
+
+Important remaining work:
+
+1. The legacy decoder still has two separate global finite-field table implementations; they have not yet been replaced by the new `uc_gf_ctx` API.
+2. The decoder still uses dynamic allocation extensively. The X68000 build profile only reduces several large compile-time arrays; it does not yet provide a fully static-memory execution mode.
+3. The source contains OpenMP pragmas. The X68000 target does not enable OpenMP; GCC should ignore those pragmas with the configured warning suppression, and the parallel sections will not execute in parallel.
+4. Console output still uses the standard C I/O library. Human68k-specific console behavior and any RTOS task/interrupt integration remain separate tasks.
+5. No X68000 compiler build, link, emulator run, or hardware run has yet been independently verified.
+
+Do not treat this branch as an X68000-ready release until those checks pass.
