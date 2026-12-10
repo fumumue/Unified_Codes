@@ -2899,6 +2899,7 @@ static int feng_rao_reduce2(void) {
 
 /* ================= FR: direct locator evaluation (no charpoly) ======= */
 static int true_pos[MAXT];
+static fe true_val[MAXT]; /* 本当の誤り値。復号器は読まない(検証・統計専用) */
 static void report_fr_locator_zero_counts(int nl, const Result *R) {
   int locno = 0;
   puts("# FR locator zero counts on the evaluation-point set:");
@@ -3451,7 +3452,18 @@ static fe xdisc(const fe *f, int m, int n) {
   known = ext_known(f, m, n, &an);
   return (fe)(known ^ mul(an, xhat[n]));
 }
-static fe true_syndrome(int n) { return basis_syndrome(idx_of_ord[n]); }
+/* 次数 n の基底関数の「本当のシンドローム」。
+ * 本当の誤り(true_pos / true_val)から、基底関数を直接評価して計算する。
+ * 復号器の内部状態(pp_S など)は一切使わないので、投票で決めた値との比較が
+ * 本物の検証になる。(以前は poly_finalize が投票値から書き込んだ表を読んでいた
+ * ため、Newton 多角形モードでは投票値を自分自身と比べていた) */
+static fe true_syndrome(int n) {
+  int bi = idx_of_ord[n];
+  fe acc = 0;
+  for (int e = 0; e < NUM_ERRORS; ++e)
+    acc ^= mul(true_val[e], basis_value_at(bi, true_pos[e]));
+  return acc;
+}
 
 /* ================================================================== */
 /*  MONOMIAL SYNDROME TABLES (Newton polygon, NO dual basis)            */
@@ -5588,7 +5600,6 @@ static int decode_bms(Result *R, int use_vote, int verbose, int quiet) {
 }
 
 /* ---- error simulation / verification ---- */
-static fe true_val[MAXT];
 
 /* Print the injected values next to the values recovered by one decoder. */
 static void show_error_values(const char *name, const Result *R) {
@@ -5679,6 +5690,90 @@ static void make_errors(fe *r) {
     true_val[e] = r[p];
   }
 }
+/* -codeword: 受信語に、いま復号している符号の「ランダムな非零の符号語」を足す。
+ * 符号語 u は、次数 M_SYND 以下のすべての基底関数 f_j に対して sum_k u_k f_j(k) = 0
+ * を満たす(= 既知のシンドロームを一切変えない)ベクトルを、零空間から選んだもの。
+ * 既定では全零の符号語を送るので受信語は誤りだけの疎なベクトルになるが、-codeword を
+ * 付けると受信語がほぼ全位置で非零になる。復号器が既知のシンドローム以外(誤り位置が
+ * 疎であること、高次のシンドロームなど)を使っていれば、ここで失敗する。 */
+static fe cw_val(int i, int k) { return basis[i].val ? basis[i].val[k] : basis_value_at(i, k); }
+static void add_random_codeword(fe *r, int ecp_code) {
+  int R = 0;
+  for (int i = 0; i < nbasis; ++i) if (basis[i].rho <= M_SYND) ++R;
+  if (ecp_code) {
+    /* ECP が復号する符号は評価符号 C = L(MP) (FR/BMS/VOTE が復号する双対符号 C_Omega とは別)。
+     * その符号語は、L(MP) の関数 f の評価値 (f(P_1),...,f(P_n)) である。 */
+    fe *u = calloc((size_t)npts, sizeof(fe));
+    if (!u) { fprintf(stderr, "-codeword: out of memory\n"); exit(2); }
+    int nz = 0;
+    do {
+      memset(u, 0, sizeof(fe) * (size_t)npts);
+      for (int i = 0; i < nbasis; ++i)
+        if (basis[i].rho <= M_SYND) {
+          fe c = (fe)(rnd() % (uint64_t)FS);
+          if (!c) continue;
+          for (int k = 0; k < npts; ++k) u[k] ^= mul(c, cw_val(i, k));
+        }
+      nz = 0;
+      for (int k = 0; k < npts; ++k) if (u[k]) ++nz;
+    } while (nz == 0);
+    for (int k = 0; k < npts; ++k) r[k] ^= u[k];
+    printf("# -codeword: added a random codeword of the ECP code C = L(%dP) (weight %d, "
+           "code dimension %d); the received word is now dense\n", M_SYND, nz, R);
+    free(u);
+    return;
+  }
+  if ((double)R * (double)R * (double)npts > 5e10 || (double)R * (double)npts > 2e8) {
+    fprintf(stderr, "-codeword: the code is too large for this test (%d x %d)\n", R, npts);
+    exit(2);
+  }
+  fe **A = malloc(sizeof(fe *) * (size_t)(R ? R : 1));
+  int *pc = malloc(sizeof(int) * (size_t)npts), *isp = calloc((size_t)npts, sizeof(int));
+  fe *u = calloc((size_t)npts, sizeof(fe));
+  if (!A || !pc || !isp || !u) { fprintf(stderr, "-codeword: out of memory\n"); exit(2); }
+  int row = 0;
+  for (int i = 0; i < nbasis; ++i)
+    if (basis[i].rho <= M_SYND) {
+      A[row] = malloc(sizeof(fe) * (size_t)npts);
+      if (!A[row]) { fprintf(stderr, "-codeword: out of memory\n"); exit(2); }
+      for (int k = 0; k < npts; ++k) A[row][k] = cw_val(i, k);
+      ++row;
+    }
+  int rk = 0;
+  for (int c = 0; c < npts && rk < R; ++c) {
+    int p = -1;
+    for (int a = rk; a < R; ++a) if (A[a][c]) { p = a; break; }
+    if (p < 0) continue;
+    fe *tmp = A[p]; A[p] = A[rk]; A[rk] = tmp;
+    fe iv = inv(A[rk][c]);
+    for (int k = c; k < npts; ++k) A[rk][k] = mul(A[rk][k], iv);
+    for (int a = 0; a < R; ++a) {
+      fe f = A[a][c];
+      if (a == rk || !f) continue;
+      for (int k = c; k < npts; ++k) A[a][k] ^= mul(f, A[rk][k]);
+    }
+    pc[rk] = c; isp[c] = 1; ++rk;
+  }
+  if (rk == npts) { fprintf(stderr, "-codeword: the code has dimension 0\n"); exit(2); }
+  int nz = 0;
+  do { /* 非零の符号語になるまで引き直す */
+    for (int c = 0; c < npts; ++c) u[c] = isp[c] ? 0 : (fe)(rnd() % (uint64_t)FS);
+    for (int j = 0; j < rk; ++j) {
+      fe acc = 0;
+      for (int c = 0; c < npts; ++c) if (!isp[c] && A[j][c]) acc ^= mul(A[j][c], u[c]);
+      u[pc[j]] = acc;
+    }
+    nz = 0;
+    for (int k = 0; k < npts; ++k) if (u[k]) ++nz;
+  } while (nz == 0);
+  for (int k = 0; k < npts; ++k) r[k] ^= u[k];
+  printf("# -codeword: added a random codeword of weight %d (code dimension %d); "
+         "the received word is now dense\n", nz, npts - rk);
+  for (int j = 0; j < R; ++j) free(A[j]);
+  free(A); free(pc); free(isp); free(u);
+}
+
+static double t_synd = 0.0; /* 受信語のシンドロームを計算した時間(FR/BMS/VOTE 共通の入力) */
 static void set_received(fe *r) {
   recv = r;
   nz_cnt = 0;
@@ -5687,7 +5782,9 @@ static void set_received(fe *r) {
       nz_idx[nz_cnt++] = k;
   if (use_poly) {
     static int checked = 0;
+    double ts_ = now();
     poly_syndromes();
+    t_synd = now() - ts_;
     if (!checked) {
       checked = 1;
       int bad = poly_selfcheck();
@@ -5897,6 +5994,11 @@ static void usage(void) {
       "edge, #k: orbit)\n"
       "  -fr -bms -vote   one-point decoders to run (default: all)\n"
       "  -ecp             independent Error-Correcting-Pair decoder (one-point AG)\n"
+      "  --ecp-t T        designed capability t of the ECP decoder (default: --errors). The\n"
+      "                   decoder is NOT told how many errors occurred; any weight <= T works\n"
+      "  -codeword        add a random nonzero codeword to the received word (one-point\n"
+      "                   FR/BMS/VOTE/FR-VOTE/ECP), so that the received word is dense instead\n"
+      "                   of the error vector alone (default: the all-zero codeword is sent)\n"
       "  -frvote          pure Feng-Rao majority voting (Newton path; no BMS, "
       "no dual basis)\n"
       "  -forney          use multivariate AG Forney-function evaluation for "
@@ -6912,7 +7014,8 @@ static int any_newton_place(int g) {
  * values are the received symbols at the ECP common-zero positions.
  */
 static int ecp_fit_support(int n, int k, const fe *G, const fe *y,
-                           const int *support, int ns, fe *err) {
+                           const int *support, int ns, fe *err,
+                           int allow_zero) {
   int rows=n-ns, W=k+1;
   if (rows<k) return 0;
   fe *A=calloc((size_t)rows*W,sizeof(fe));
@@ -6946,7 +7049,7 @@ static int ecp_fit_support(int n, int k, const fe *G, const fe *y,
     int pos=support[q]; fe cw=0;
     for(int j=0;j<k;j++) if(msg[j]) cw^=mul(msg[j],G[(size_t)j*n+pos]);
     err[q]=y[pos]^cw;
-    if(!err[q]) {free(msg);free(A);free(pivot);return 0;}
+    if(!err[q] && !allow_zero) {free(msg);free(A);free(pivot);return 0;}
   }
   free(msg);free(A);free(pivot);return 1;
 }
@@ -6956,7 +7059,7 @@ static int ecp_support_search(int n,int k,const fe *G,const fe *y,
                               unsigned long *tries) {
   if(depth==t) {
     if(++*tries>100000UL) return 0;
-    if(ecp_fit_support(n,k,G,y,work,t,workv)) {
+    if(ecp_fit_support(n,k,G,y,work,t,workv,0)) {
       memcpy(best,work,(size_t)t*sizeof(int));
       memcpy(bestv,workv,(size_t)t*sizeof(fe)); return 1;
     }
@@ -7028,18 +7131,40 @@ static int ecp_ag_decode(int n, int M, int g, int t, const fe *received,
     if (common) cand[nz++]=x;
   }
   free(K);
-  if (nz<t || nz>MAXT) { free(cand); printf("# ECP: common-zero candidate set has %d positions for t=%d\n",nz,t); return 0; }
+  if (nz>MAXT) { free(cand); printf("# ECP: common-zero candidate set has %d positions (> MAXT)\n",nz); return 0; }
   fe *C=calloc((size_t)dc*n,sizeof(fe));
-  int *work=malloc(sizeof(int)*(size_t)t), *best=malloc(sizeof(int)*(size_t)t);
-  fe *wv=malloc(sizeof(fe)*(size_t)t), *bv=malloc(sizeof(fe)*(size_t)t);
-  if(!C||!work||!best||!wv||!bv){free(cand);free(C);free(work);free(best);free(wv);free(bv);return 0;}
+  if(!C){free(cand);return 0;}
   for(int j=0;j<dc;j++) memcpy(C+(size_t)j*n,basis[j].val,sizeof(fe)*(size_t)n);
-  unsigned long tries=0;
-  int found=ecp_support_search(n,dc,C,received,cand,nz,t,0,0,work,best,wv,bv,&tries);
-  free(cand);free(C);free(work);free(wv);
-  if(!found){free(best);free(bv);printf("# ECP: no support passed the codeword consistency check (%lu subsets tested)\n",tries);return 0;}
-  memcpy(out_pos,best,sizeof(int)*(size_t)t); memcpy(out_val,bv,sizeof(fe)*(size_t)t);
-  free(best);free(bv); *out_n=t;
+  /* 誤りの個数は復号器に渡されない。t は設計上の最大値で、実際の誤りは t 個以下なら
+   * 何個でもよい。誤り位置は候補集合 cand に含まれるので、cand 全体で誤り値を解き、
+   * 値が 0 の位置は誤りではないとして捨てる。符号の最小距離は d(C) >= n-M なので、
+   * |cand| < n-M なら cand 上の解は一意で、真の誤りに一致する。 */
+  int ok=0;
+  if (nz < n-M) {
+    fe *ea=calloc((size_t)nz+1,sizeof(fe));
+    if (ea && ecp_fit_support(n,dc,C,received,cand,nz,ea,1)) {
+      int w=0;
+      for (int q=0;q<nz;q++) if (ea[q]) { out_pos[w]=cand[q]; out_val[w]=ea[q]; w++; }
+      if (w<=t) { *out_n=w; ok=1; }
+    }
+    free(ea);
+  }
+  if (!ok && nz>=t && t>0) {
+    /* 候補が多すぎて一意性が保証できない場合の旧来の方法(誤りがちょうど t 個のとき) */
+    int *work=malloc(sizeof(int)*(size_t)t), *best=malloc(sizeof(int)*(size_t)t);
+    fe *wv=malloc(sizeof(fe)*(size_t)t), *bv=malloc(sizeof(fe)*(size_t)t);
+    unsigned long tries=0;
+    if (work&&best&&wv&&bv &&
+        ecp_support_search(n,dc,C,received,cand,nz,t,0,0,work,best,wv,bv,&tries)) {
+      memcpy(out_pos,best,sizeof(int)*(size_t)t); memcpy(out_val,bv,sizeof(fe)*(size_t)t);
+      *out_n=t; ok=1;
+    }
+    free(work);free(best);free(wv);free(bv);
+  }
+  free(cand);free(C);
+  if(!ok){printf("# ECP: no error pattern of weight <= %d is consistent with the received word (%d candidate positions)\n",t,nz);return 0;}
+  printf("# ECP: designed t=%d (the number of errors is not given to the decoder); "
+         "found weight %d\n",t,*out_n);
   printf("# ECP: A=L(%dP) dim=%d, C=L(%dP) dim=%d, B dim=%d; "
          "bounds d(A)>=%d, d(C)>=%d, d(B^perp)>%d\n",
          a,da,M,dc,db,n-a,n-M,t);
@@ -7065,7 +7190,8 @@ int noize_run(int argc, char **argv) {
   unsigned poly = 0, seed = 1;
   int run_fr = 1, run_bms = 1, run_vote = 1, run_frvote = 0, only = 0,
       nerr = 256, force = 1, fixed_value_req = 0, run_common_binary = 0,
-      encode_requested = 0, run_ecp = 0, concat_burst = 0,
+      encode_requested = 0, run_ecp = 0, ecp_t_req = 0, add_codeword_req = 0,
+      concat_burst = 0,
       concat_interleave = 1;
   for (int i = 1; i < argc; ++i) {
     { /* accept --force / --fr / --bms / --vote / --basic / --list as well as
@@ -7158,6 +7284,10 @@ int noize_run(int argc, char **argv) {
       use_kotter_values = 1;
     else if (!strcmp(argv[i], "-encode"))
       encode_requested = 1;
+    else if (!strcmp(argv[i], "-codeword"))
+      add_codeword_req = 1;
+    else if (!strcmp(argv[i], "--ecp-t") && i + 1 < argc)
+      ecp_t_req = atoi(argv[++i]);
     else if (!strcmp(argv[i], "-limits"))
       only_list = 1;
     else if (!strcmp(argv[i], "-nonewton")) {
@@ -8056,6 +8186,11 @@ int noize_run(int argc, char **argv) {
     printf("# one-point concatenation default: M=%d (outer parity checks "
            "about %d)\n", M, npts - (M + 1 - GENUS));
   }
+  if (add_codeword_req && run_ecp && (run_fr || run_bms || run_vote || run_frvote)) {
+    fprintf(stderr, "-codeword with -ecp: the ECP decoder and FR/BMS/VOTE decode different codes "
+                    "(C = L(MP) and its dual); run them separately.\n");
+    return 2;
+  }
   if (run_ecp && M <= 0)
     M = 2 * GENUS; /* choose the smallest one-point divisor for ECP bounds */
   if (M <= 0) {
@@ -8115,8 +8250,9 @@ int noize_run(int argc, char **argv) {
   if (concat_inner)
     printf("# one-point AG/Goppa outer setup: M = %d, g = %d\n", M, GENUS);
   else if (run_ecp)
-    printf("# one-point code: M = %d, g = %d, ECP requested for t = %d\n",
-           M, GENUS, NUM_ERRORS);
+    printf("# one-point code: M = %d, g = %d, ECP designed for t = %d "
+           "(the decoder is not told how many errors occurred)\n",
+           M, GENUS, ecp_t_req > 0 ? ecp_t_req : NUM_ERRORS);
   else
     printf("# one-point code: M = %d, g = %d, basic algorithm t <= %d, with "
            "majority voting t <= %d\n",
@@ -8453,6 +8589,7 @@ int noize_run(int argc, char **argv) {
       break;
     }
     make_errors(r);
+    if (add_codeword_req) add_random_codeword(r, run_ecp);
     set_received(r);
     if (bms2_check_enabled)
       (void)bms2_syndrome_check();
@@ -8482,7 +8619,8 @@ int noize_run(int argc, char **argv) {
     if (run_ecp) {
       int ep[MAXT], en=0; fe ev[MAXT];
       double te=now();
-      okecp=ecp_ag_decode(npts,M,GENUS,NUM_ERRORS,recv,ep,ev,&en);
+      int ecp_t = ecp_t_req > 0 ? ecp_t_req : NUM_ERRORS; /* 設計上の最大 t */
+      okecp=ecp_ag_decode(npts,M,GENUS,ecp_t,recv,ep,ev,&en);
       int same=0;
       if (okecp) for (int q=0;q<en;q++) for (int e=0;e<NUM_ERRORS;e++)
         if (ep[q]==true_pos[e] && ev[q]==true_val[e]) same++;
@@ -8538,6 +8676,9 @@ int noize_run(int argc, char **argv) {
         show_error_values("FR-VOTE", &res_frvote);
     }
     if (!quiet) {
+      if (use_poly)
+        printf("# time SYND : %.3f s (syndromes of the received word, input shared by "
+               "FR/BMS/VOTE; %d nonzero received symbols)\n", t_synd, nz_cnt);
       if (run_fr && (NUM_ERRORS <= TAU || force))
         printf("# time FR   : reduction %.3f s, position extraction %.3f s, "
                "values "
@@ -8554,8 +8695,8 @@ int noize_run(int argc, char **argv) {
                "%.3f s\n",
                res_frvote.t_main, res_frvote.t_extract, res_frvote.t_resolve);
       if (run_fr && run_vote && (NUM_ERRORS <= TAU || force) && !res_fr.failed)
-        printf("# FR / VOTE time ratio: %.1f x\n",
-               total_time(&res_fr) / total_time(&res_vote));
+        printf("# FR / VOTE time ratio (including SYND): %.1f x\n",
+               (total_time(&res_fr) + t_synd) / (total_time(&res_vote) + t_synd));
     } else {
       int bo = NUM_ERRORS <= TAU || force;
       printf("# trial %d: FR %s  BMS %s  VOTE %s\n", tr + 1,
@@ -11121,7 +11262,7 @@ static int ecp_gf_nullspace(const GF *F, fe *A, int E, int K, fe **out) {
   free(pc);free(isp);*out=B;return dim;
 }
 static int ecp_gf_fit_support(const GF *F,int n,int k,const fe *G,const fe *y,
-                              const int *support,int ns,fe *err) {
+                              const int *support,int ns,fe *err,int allow_zero) {
   int rows=n-ns,W=k+1;if(rows<k)return 0;
   fe *A=calloc((size_t)rows*W,sizeof(fe));int *pc=malloc(sizeof(int)*(size_t)k);
   if(!A||!pc){free(A);free(pc);return 0;}
@@ -11138,15 +11279,9 @@ static int ecp_gf_fit_support(const GF *F,int n,int k,const fe *G,const fe *y,
   for(int q=k;q<rows;q++)if(A[(size_t)q*W+k]){free(A);free(pc);return 0;}
   fe *msg=calloc((size_t)k,sizeof(fe));if(!msg){free(A);free(pc);return 0;}
   for(int q=0;q<k;q++)msg[pc[q]]=A[(size_t)q*W+k];
-  for(int q=0;q<ns;q++){int p=support[q];fe cw=0;for(int j=0;j<k;j++)if(msg[j])cw^=gmul(F,msg[j],G[(size_t)j*n+p]);err[q]=y[p]^cw;if(!err[q]){free(A);free(pc);free(msg);return 0;}}
+  for(int q=0;q<ns;q++){int p=support[q];fe cw=0;for(int j=0;j<k;j++)if(msg[j])cw^=gmul(F,msg[j],G[(size_t)j*n+p]);err[q]=y[p]^cw;if(!err[q]&&!allow_zero){free(A);free(pc);free(msg);return 0;}}
   free(A);free(pc);free(msg);return 1;
 }
-static int ecp_gf_support_rec(const GF *F,int n,int k,const fe *G,const fe *y,
- const int *cand,int nc,int t,int start,int depth,int *work,int *best,fe *wv,fe *bv,unsigned long *tries){
-  if(depth==t){if(++*tries>100000UL)return 0;if(ecp_gf_fit_support(F,n,k,G,y,work,t,wv)){memcpy(best,work,(size_t)t*sizeof(int));memcpy(bv,wv,(size_t)t*sizeof(fe));return 1;}return 0;}
-  for(int i=start;i<=nc-(t-depth);i++){work[depth]=cand[i];if(ecp_gf_support_rec(F,n,k,G,y,cand,nc,t,i+1,depth+1,work,best,wv,bv,tries))return 1;if(*tries>100000UL)return 0;}return 0;
-}
-
 static int ecp_grs_decode(GRS *G, const fe *received, int t) {
   int n=G->n,k=G->k;
   if (t<0 || 2*t>n-k) return -1;
@@ -11178,21 +11313,22 @@ static int ecp_grs_decode(GRS *G, const fe *received, int t) {
     if(common) cand[nc++]=i;
   }
   free(K);
-  fe *CG=calloc((size_t)k*n,sizeof(fe));
-  int *work=malloc(sizeof(int)*(size_t)(t?t:1)),*best=malloc(sizeof(int)*(size_t)(t?t:1));
-  fe *wv=malloc(sizeof(fe)*(size_t)(t?t:1)),*bv=malloc(sizeof(fe)*(size_t)(t?t:1));
-  if(!CG||!work||!best||!wv||!bv){free(cand);free(CG);free(work);free(best);free(wv);free(bv);return -1;}
+  /* 誤りの個数は復号器に渡されない。t は設計上の最大値 (n-k)/2 で、実際の誤りは
+   * t 個以下なら何個でもよい。誤り位置は cand に含まれるので、cand 全体で誤り値を
+   * 解き、値が 0 の位置は誤りではないとして捨てる。|cand| <= t < d なので解は一意。 */
+  if (nc > t) { free(cand); return -1; }
+  fe *CG=calloc((size_t)k*n,sizeof(fe)), *ea=calloc((size_t)nc+1,sizeof(fe));
+  if(!CG||!ea){free(cand);free(CG);free(ea);return -1;}
   for(int j=0;j<k;j++) for(int i=0;i<n;i++) {
     fe pw=1; for(int h=0;h<j;h++) pw=gmul(G->F,pw,G->al[i]);
     CG[(size_t)j*n+i]=gmul(G->F,G->v[i],pw);
   }
-  unsigned long tries=0;
-  int found=(nc>=t)&&ecp_gf_support_rec(G->F,n,k,CG,received,cand,nc,t,0,0,work,best,wv,bv,&tries);
-  free(cand);free(CG);free(work);free(wv);
-  if(!found){free(best);free(bv);return -1;}
-  for(int q=0;q<t;q++){G->pos[q]=best[q];G->val[q]=bv[q];}
-  G->found=t;
-  free(best);free(bv);return t;
+  int ok=ecp_gf_fit_support(G->F,n,k,CG,received,cand,nc,ea,1), w=0;
+  if(ok) for(int q=0;q<nc;q++) if(ea[q]){G->pos[w]=cand[q];G->val[w]=ea[q];w++;}
+  free(cand);free(CG);free(ea);
+  if(!ok) return -1;
+  G->found=w;
+  return w;
 }
 
 static void run_grs(GRS *G, int trials, int nerr, int nera, int verbose,
@@ -11214,7 +11350,8 @@ static void run_grs(GRS *G, int trials, int nerr, int nera, int verbose,
   if (use_ecp && nera)
     die("ECP mode currently handles errors only; --erasures is not supported");
   if (use_ecp && 2*nerr > n-k)
-    die("ECP conditions require 2*errors <= n-k (got %d > %d)",2*nerr,n-k);
+    printf("# note: %d errors exceed the designed ECP capability t = %d; decoding is "
+           "not guaranteed (expect failures)\n", nerr, (n-k)/2);
   for (int tr = 0; tr < trials; ++tr) {
     for (int j = 0; j < k; ++j)
       msg[j] = (fe)(rnd() % (uint64_t)F->size);
@@ -11236,7 +11373,8 @@ static void run_grs(GRS *G, int trials, int nerr, int nera, int verbose,
       rv[xp[e]] = (fe)(rnd() % (uint64_t)F->size); /* garbage, ignored */
     }
     t0 = now();
-    int res = use_ecp ? ecp_grs_decode(G,rv,nerr) : grs_decode(G, rv, nera ? era : NULL, out);
+    int res = use_ecp ? ecp_grs_decode(G,rv,(n-k)/2) /* 設計値。実際の誤りの個数は渡さない */
+                      : grs_decode(G, rv, nera ? era : NULL, out);
     if (use_ecp && res >= 0) {
       memcpy(out,rv,sizeof(fe)*(size_t)n);
       for(int q=0;q<G->found;q++) out[G->pos[q]] ^= G->val[q];
@@ -13333,7 +13471,8 @@ int codes_run(int argc, char **argv) {
     GRS *G = grs_new(F, n, kk, shuffle, use_randv);
     if (nerr < 0)
       nerr = (n - kk) / 2;
-    if (use_ecp) printf("# decoder: ECP (A=RS(t+1), B=GRS(t) with dual multipliers)\n");
+    if (use_ecp) printf("# decoder: ECP (A=RS(t+1), B=GRS(t) with dual multipliers); designed t = (n-k)/2 = %d, "
+                        "the number of errors is not given to the decoder\n", (G->n - G->k) / 2);
     printf("# code: %s [%d,%d,%d] over GF(2^%d), corrects e errors + s "
            "erasures with 2e+s <= %d\n",
            use_randv ? "GRS" : "RS", n, kk, n - kk + 1, mm, n - kk);
