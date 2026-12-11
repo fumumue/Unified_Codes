@@ -25,7 +25,7 @@
 #define MAX_RESULTS 2048U
 
 typedef struct {
-    unsigned mi, ni, t, ki, mo, no, M, ko, d;
+    unsigned mi, ni, t, ki, ksi, di, radius, mo, no, M, ko, d;
     double logdfr;
 } Result;
 
@@ -104,21 +104,22 @@ static unsigned log2u(unsigned x) { unsigned r=0; while(x>1U){x>>=1;++r;} return
 static unsigned gcd_u(unsigned a,unsigned b) { while(b){unsigned t=a%b;a=b;b=t;}return a; }
 
 static void usage(const char *p) {
-    printf("Usage: %s --curve hermite|miura|bbgs --channel-p P --target-log2 X [options]\n",p);
-    puts("Binary Goppa inner options:");
-    puts("  --goppa-m-min M --goppa-m-max M --goppa-n-min N --goppa-n-max N");
-    puts("  --goppa-t-min T --goppa-t-max T");
+    printf("Usage: %s --curve hermite|miura|bbgs|suzuki|rs --channel-p P --target-log2 X [options]\n",p);
+    puts("Inner options: --inner-family goppa|alternant (default goppa)");
+    puts("  --goppa-m M (fixed) or --goppa-m-min M --goppa-m-max M");
+    puts("  --goppa-k K (requested dimension), --goppa-n-min/max N, --goppa-t-min/max T");
     puts("AG curve options:");
-    puts("  Hermite: --q Q (q must be a power of two; n=q^3, g=q(q-1)/2 over GF(q^2))");
-    puts("  Miura C_ab: --a A --b B --outer-m M --outer-n N (g=(a-1)(b-1)/2, gcd(a,b)=1)");
-    puts("  BBGS: --q Q --outer-m M --outer-n N --outer-g G (n,g supplied from curve data)");
-    puts("  All: --outer-M-min M --outer-M-max M [--top N]");
+    puts("  Hermite: --q Q (GF(q^2), n=q^3, g=q(q-1)/2)");
+    puts("  Suzuki: --q Q=2^(2s+1), s>=1 (GF(q), n=q^2, g=q0(q-1), q0=2^s)");
+    puts("  Miura: --a A --b B --outer-m M --outer-n N; BBGS: --q Q --outer-m M --outer-n N --outer-g G");
+    puts("  RS: --outer-m M --outer-n N; --outer-k-min/max K (or --outer-k K)");
+    puts("  AG: --outer-M-min/max M; all modes accept --top N");
     puts("Target may be a negative log2 value, e.g. -128, or 2^-128.");
     puts("Output is CSV. No finite-field curve or code is constructed.");
 }
 int main(int argc,char **argv) {
-    const char *curve=NULL;
-    unsigned q=0,a=0,b=0,mo=0,no=0,g=0;
+    const char *curve=NULL, *inner_family="goppa";
+    unsigned q=0,a=0,b=0,mo=0,no=0,g=0,goppa_k=0;
     unsigned mmin=8,mmax=8,nmin=64,nmax=255,tmin=1,tmax=8;
     unsigned Mmin=0,Mmax=0,top=100;
     double pc=-1.0,target=0.0;
@@ -128,6 +129,12 @@ int main(int argc,char **argv) {
 #define UOPT(S,V,F) if(!strcmp(argv[i],S)&&i+1<argc){F=pu(argv[++i],&V);if(!F)return 2;}
         if(!strcmp(argv[i],"--help")||!strcmp(argv[i],"-h")){usage(argv[0]);return 0;}
         else if(!strcmp(argv[i],"--curve")&&i+1<argc) curve=argv[++i];
+        else if(!strcmp(argv[i],"--inner-family")&&i+1<argc) inner_family=argv[++i];
+        else if(!strcmp(argv[i],"--goppa-m")&&i+1<argc) { if(!pu(argv[++i],&mmin)) return 2; mmax=mmin; }
+        else if(!strcmp(argv[i],"--goppa-k")&&i+1<argc) { if(!pu(argv[++i],&goppa_k)) return 2; }
+        else if(!strcmp(argv[i],"--outer-k")&&i+1<argc) { if(!pu(argv[++i],&Mmin)) return 2; Mmax=Mmin; }
+        else if(!strcmp(argv[i],"--outer-k-min")&&i+1<argc) { if(!pu(argv[++i],&Mmin)) return 2; }
+        else if(!strcmp(argv[i],"--outer-k-max")&&i+1<argc) { if(!pu(argv[++i],&Mmax)) return 2; }
         else if(!strcmp(argv[i],"--channel-p")&&i+1<argc){if(!pd(argv[++i],&pc))return 2;hpc=1;}
         else if(!strcmp(argv[i],"--target-log2")&&i+1<argc) { const char *s=argv[++i]; if(!strncmp(s,"2^-",3)){double z;if(!pd(s+3,&z)||z<0)return 2;target=-z;}else if(!pd(s,&target)||target>0)return 2;htarget=1; }
         else UOPT("--q",q,hm)
@@ -152,7 +159,13 @@ int main(int argc,char **argv) {
        nmin<2||nmin>nmax||tmin<1||tmin>tmax||top==0) {
         fputs("Invalid or missing required parameters.\n",stderr);usage(argv[0]);return 2;
     }
-    if(!strcmp(curve,"hermite")) {
+    if(strcmp(inner_family,"goppa") && strcmp(inner_family,"alternant")) { fputs("Inner family must be goppa or alternant.\n",stderr); return 2; }
+    if(!strcmp(curve,"rs")) {
+        if(!mo || !no || mo>16 || no>(1U<<mo)) { fputs("RS requires --outer-m (1..16), --outer-n <= 2^m.\n",stderr); return 2; }
+        g=0;
+        if(Mmin==0) Mmin=1;
+        if(Mmax==0 || Mmax>=no) Mmax=no-1U;
+    } else if(!strcmp(curve,"hermite")) {
         if(!hm || !is_pow2(q) || q<2 || q>32) {fputs("Hermite requires power-of-two --q (2..32).\n",stderr);return 2;}
         mo=2U*log2u(q); no=q*q*q; g=q*(q-1U)/2U;
     } else if(!strcmp(curve,"miura")) {
@@ -166,6 +179,13 @@ int main(int argc,char **argv) {
             }
             g=(unsigned)gg;
         }
+    } else if(!strcmp(curve,"suzuki")) {
+        unsigned e=0, q0;
+        if(!q || !is_pow2(q)) { fputs("Suzuki requires --q=2^(2s+1), s>=1.\n",stderr); return 2; }
+        { unsigned z=q; while(z>1U){z>>=1;++e;} }
+        if(e<3U || !(e&1U)) { fputs("Suzuki q exponent must be odd and >=3 (q=8,32,128,...).\n",stderr); return 2; }
+        q0=1U<<((e-1U)/2U);
+        mo=e; no=q*q; g=q0*(q-1U);
     } else if(!strcmp(curve,"bbgs")) {
         if(!hm||!hn||!hg||!q||!mo||!no||!g) {
             fputs("BBGS requires q, outer-m, outer-n and outer-g.\n",stderr);return 2;
@@ -173,16 +193,20 @@ int main(int argc,char **argv) {
     } else { fputs("Unknown curve family.\n",stderr);return 2; }
     if(mo==0||mo>16||no==0||no>MAX_OUTER||g>=no||nmax>65536U||
        (Mmax&&Mmin>Mmax)) {fputs("Curve or parameter range invalid.\n",stderr);return 2;}
-    if(Mmin==0) Mmin=2U*g;
-    if(Mmax==0||Mmax>=no) Mmax=no-1U;
-    if(Mmin<=g) Mmin=g+1U;
+    if(strcmp(curve,"rs")) {
+        if(Mmin==0) Mmin=2U*g;
+        if(Mmax==0||Mmax>=no) Mmax=no-1U;
+        if(Mmin<=g) Mmin=g+1U;
+    }
     if(Mmin>Mmax) {fputs("No valid AG divisor degree range.\n",stderr);return 2;}
 
-    printf("# model=Goppa-inner+AG-outer, curve=%s, field=GF(2^%u), n_outer=%u, genus=%u\n",curve,mo,no,g);
+    printf("# model=%s-inner+%s-outer, outer=%s, field=GF(2^%u), n_outer=%u, genus=%u\n",inner_family,strcmp(curve,"rs")?"AG":"RS",curve,mo,no,g);
     if(!strcmp(curve,"hermite")) printf("# Hermite: y^%u+y=x^%u, q=%u, n=q^3, g=q(q-1)/2\n",q,q+1U,q);
     if(!strcmp(curve,"miura")) printf("# Miura C_ab: a=%u,b=%u; g=(a-1)(b-1)/2; n and field degree supplied\n",a,b);
     if(!strcmp(curve,"bbgs")) printf("# BBGS: q=%u; n,g,field degree supplied; curve existence/point count not certified\n",q);
-    puts("rank,inner_family,m,n,t,k_lower,d_lower,outer_curve,outer_m,n_outer,g,M,k_lower,d_lower,concat_n_bits,concat_k_selected,concat_d_lower,log2_DFR_upper,rate");
+    if(!strcmp(curve,"suzuki")) { unsigned e=log2u(q),q0=1U<<((e-1U)/2U); printf("# Suzuki: y^q+y=x^q0(x^q+x), q=%u, q0=%u, n=q^2=%u, g=q0(q-1)=%u\n",q,q0,no,g); }
+    if(!strcmp(curve,"rs")) printf("# RS/GRS: GF(2^%u), n=%u, k searched in [%u,%u], d=n-k+1\n",mo,no,Mmin,Mmax);
+    puts("rank,inner_family,m,n,t,k_lower,k_inner_selected,d_inner_lower,outer_family,outer_curve,outer_m,n_outer,g,M_or_k,k_outer,d_outer_lower,concat_n_bits,concat_k_selected,concat_d_lower,log2_DFR_upper,rate");
     for(unsigned mi=mmin;mi<=mmax&&!stopped;++mi) {
         unsigned maxfield=(1U<<mi);
         unsigned ni_last=nmax<maxfield?nmax:maxfield;
@@ -190,18 +214,24 @@ int main(int argc,char **argv) {
             for(unsigned ti=tmin;ti<=tmax&&ti<=(ni-1U)/2U&&!stopped;++ti) {
                 unsigned long long mt=(unsigned long long)mi*ti;
                 unsigned long long ki;
+                unsigned di, radius, selected_k;
                 double lp;
                 if(mt>=ni || ni>(1U<<mi)-(unsigned)ti) continue;
                 ki=(unsigned long long)ni-mt;
-                if(ki<mo) continue;
-                lp=binom_tail(ni,ti,pc);
+                di=!strcmp(inner_family,"goppa")?2U*ti+1U:ti+1U;
+                radius=(di-1U)/2U;
+                selected_k=goppa_k?goppa_k:(unsigned)ki;
+                if(selected_k>ki || selected_k<mo) continue;
+                lp=binom_tail(ni,radius,pc);
                 for(unsigned M=Mmin;M<=Mmax;++M) {
-                    unsigned ko=M+1U-g, d=no-M;
+                    unsigned ko,d;
+                    if(!strcmp(curve,"rs")) { ko=M; d=no-ko+1U; }
+                    else { ko=M+1U-g; d=no-M; }
                     Result r;
                     if(ko==0||ko>no||d<1||d>no-ko+1U) continue;
                     if(tests>=MAX_TESTS||(unsigned long)no*d>MAX_CELLS-cells){stopped=1;break;}
                     ++tests; cells+=(unsigned long)no*d;
-                    r.mi=mi;r.ni=ni;r.t=ti;r.ki=(unsigned)ki;r.mo=mo;r.no=no;
+                    r.mi=mi;r.ni=ni;r.t=ti;r.ki=(unsigned)ki;r.ksi=selected_k;r.di=di;r.radius=radius;r.mo=mo;r.no=no;
                     r.M=M;r.ko=ko;r.d=d;r.logdfr=outer_tail(no,d,lp);
                     if(!add_result(r,target)){stopped=1;break;}
                 }
@@ -211,9 +241,9 @@ int main(int argc,char **argv) {
     if(nresults>1U) qsort(results,nresults,sizeof(results[0]),cmp_result);
     for(i=0;i<(int)nresults&&i<(int)top;++i) {
         Result *r=&results[i];
-        printf("%d,binary-goppa,%u,%u,%u,%u,>=%u,%s,%u,%u,%u,%u,%u,>=%u,%u,%u,%.12g,%.12g\n",
-          i+1,r->mi,r->ni,r->t,r->ki,2U*r->t+1U,curve,r->mo,r->no,g,r->M,r->ko,r->d,
-          r->ni*r->no,r->mo*r->ko,(2U*r->t+1U)*r->d,r->logdfr,
+        printf("%d,%s,%u,%u,%u,%u,%u,>=%u,%s,%s,%u,%u,%u,%u,%u,>=%u,%u,%u,%u,%.12g,%.12g\n",
+          i+1,inner_family,r->mi,r->ni,r->t,r->ki,r->ksi,r->di,strcmp(curve,"rs")?"AG":"RS",curve,r->mo,r->no,g,r->M,r->ko,r->d,
+          r->ni*r->no,r->mo*r->ko,r->di*r->d,r->logdfr,
           (double)(r->mo*r->ko)/(double)(r->ni*r->no));
     }
     fprintf(stderr,"tested=%lu candidates_meeting_target=%u displayed=%u\n",tests,nresults,nresults<top?nresults:top);
@@ -221,6 +251,7 @@ int main(int argc,char **argv) {
     if(!nresults) puts("# no candidates met the target");
     if(!strcmp(curve,"miura")||!strcmp(curve,"bbgs"))
         puts("# NOTE: caller-supplied curve n,g/field parameters are not independently certified.");
-    puts("# DFR is a conservative BDD upper bound; code construction and decoder behavior are not simulated.");
+    puts("# DFR is a conservative BDD upper bound; requested inner dimension is met by shortening when k_inner_selected < k_lower.");
+    puts("# No codewords or finite-field objects are constructed; Miura/BBGS curve inputs are not independently certified.");
     return stopped?1:0;
 }
