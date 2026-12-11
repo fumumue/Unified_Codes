@@ -90,10 +90,10 @@ static double outer_tail(unsigned n,unsigned d,double logp) {
     }
     return sum>0.0?0.0:sum;
 }
-static int cmp_result(const void *aa,const void *bb) {
 static double result_rate(const Result *r) {
     return (double)(r->mo*r->ko)/(double)(r->ni*r->no);
 }
+static int cmp_result(const void *aa,const void *bb) {
     const Result *a=(const Result *)aa,*b=(const Result *)bb;
     if(sort_by_rate) {
         double ra=result_rate(a);
