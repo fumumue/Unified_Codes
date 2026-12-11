@@ -85,7 +85,7 @@ static double outer_tail(unsigned n,unsigned d,double logp) {
     }
     return sum>0.0?0.0:sum;
 }
-static int add_result(Result r,double target) {
+static int cmp_result(const void *aa,const void *bb) {\n    const Result *a=(const Result *)aa,*b=(const Result *)bb;\n    if(a->logdfr<b->logdfr) return -1;\n    if(a->logdfr>b->logdfr) return 1;\n    if(a->mi!=b->mi) return a->mi<b->mi?-1:1;\n    if(a->ni!=b->ni) return a->ni<b->ni?-1:1;\n    if(a->t!=b->t) return a->t<b->t?-1:1;\n    return a->M<b->M?-1:(a->M>b->M?1:0);\n}\nstatic int add_result(Result r,double target) {
     if(r.logdfr>target) return 1;
     if(nresults>=MAX_RESULTS) return 0;
     results[nresults++]=r; return 1;
@@ -190,7 +190,7 @@ int main(int argc,char **argv) {
             }
         }
     }
-    for(i=0;i<(int)nresults&&i<(int)top;++i) {
+    if(nresults>1U) qsort(results,nresults,sizeof(results[0]),cmp_result);\n    for(i=0;i<(int)nresults&&i<(int)top;++i) {
         Result *r=&results[i];
         printf("%d,binary-goppa,%u,%u,%u,%u,>=%u,%s,%u,%u,%u,%u,%u,>=%u,%u,%u,%.12g,%.12g\n",
           i+1,r->mi,r->ni,r->t,r->ki,2U*r->t+1U,curve,r->mo,r->no,g,r->M,r->ko,r->d,
