@@ -34,6 +34,8 @@ static Result results[MAX_RESULTS];
 static unsigned nresults;
 static unsigned long tests, cells;
 static double target_min=-HUGE_VAL, target_max=0.0;
+static double rate_min=0.0, rate_max=1.0;
+static int have_rate_min=0, have_rate_max=0;
 static int sort_by_rate=0;
 static unsigned top_limit=10;
 
@@ -90,10 +92,13 @@ static double outer_tail(unsigned n,unsigned d,double logp) {
     return sum>0.0?0.0:sum;
 }
 static int cmp_result(const void *aa,const void *bb) {
+static double result_rate(const Result *r) {
+    return (double)(r->mo*r->ko)/(double)(r->ni*r->no);
+}
     const Result *a=(const Result *)aa,*b=(const Result *)bb;
     if(sort_by_rate) {
-        double ra=(double)(a->mo*a->ko)/(double)(a->ni*a->no);
-        double rb=(double)(b->mo*b->ko)/(double)(b->ni*b->no);
+        double ra=result_rate(a);
+        double rb=result_rate(b);
         if(ra>rb) return -1;
         if(ra<rb) return 1;
         if(a->logdfr>b->logdfr) return -1;
@@ -109,6 +114,8 @@ static int cmp_result(const void *aa,const void *bb) {
     return a->M<b->M?-1:(a->M>b->M?1:0);
 }
 static int add_result(Result r) {
+    double rate=result_rate(&r);
+    if(rate<rate_min || rate>rate_max) return 1;
     if(r.logdfr<target_min || r.logdfr>target_max) return 1;
     if(nresults < top_limit) {
         if(nresults>=MAX_RESULTS) return 0;
@@ -141,6 +148,7 @@ static void usage(const char *p) {
     puts("  RS: --outer-m M --outer-n N (<=2^M-1); --outer-k-min/max K (or --outer-k K)");
     puts("  AG: --outer-M-min/max M; all modes accept --top N");
     puts("  --sort dfr|rate (rate: concatenated rate descending)");
+    puts("  --rate-min R --rate-max R (inclusive concatenated-code rate interval, 0..1)");
     puts("Use --target-log2 X for an upper bound, or --target-log2-min L --target-log2-max U for an inclusive interval.");
     puts("Output is CSV. No finite-field curve or code is constructed.");
 }
@@ -158,6 +166,8 @@ int main(int argc,char **argv) {
         else if(!strcmp(argv[i],"--curve")&&i+1<argc) curve=argv[++i];
         else if(!strcmp(argv[i],"--inner-family")&&i+1<argc) inner_family=argv[++i];
         else if(!strcmp(argv[i],"--sort")&&i+1<argc) { const char *v=argv[++i]; if(!strcmp(v,"rate")) sort_by_rate=1; else if(!strcmp(v,"dfr")) sort_by_rate=0; else { fputs("--sort must be dfr or rate.\n",stderr); return 2; } }
+        else if(!strcmp(argv[i],"--rate-min")&&i+1<argc) { if(!pd(argv[++i],&rate_min)) return 2; have_rate_min=1; }
+        else if(!strcmp(argv[i],"--rate-max")&&i+1<argc) { if(!pd(argv[++i],&rate_max)) return 2; have_rate_max=1; }
         else if(!strcmp(argv[i],"--goppa-m")&&i+1<argc) { if(!pu(argv[++i],&mmin)) return 2; mmax=mmin; }
         else if((!strcmp(argv[i],"--goppa-k")||!strcmp(argv[i],"--inner-k"))&&i+1<argc) { if(!pu(argv[++i],&goppa_k)) return 2; }
         else if(!strcmp(argv[i],"--rm-m")&&i+1<argc) { if(!pu(argv[++i],&rm_m)) return 2; hrmm=1; }
@@ -188,7 +198,8 @@ int main(int argc,char **argv) {
 #undef UOPT
     }
     if(!curve||!hpc||(!htarget&&!(hmin&&hmax))||pc<0.0||pc>0.5||mmin<2||mmin>mmax||mmax>16||
-       nmin<2||nmin>nmax||tmin<1||tmin>tmax||top==0||target_min>target_max|| (hmin&&!hmax&&!htarget) || (hmax&&!hmin&&!htarget)) {
+       nmin<2||nmin>nmax||tmin<1||tmin>tmax||top==0||target_min>target_max||
+       rate_min<0.0||rate_max>1.0||rate_min>rate_max||
         fputs("Invalid or missing required parameters.\n",stderr);usage(argv[0]);return 2;
     }
     top_limit=top;
@@ -241,6 +252,7 @@ int main(int argc,char **argv) {
 
     printf("# model=%s-inner+%s-outer, curve=%s, field=GF(2^%u), n_outer=%u, genus=%u\n",inner_family,strcmp(curve,"rs")?"AG":"RS",curve,mo,no,g);
     printf("# accepted_log2_DFR_interval=[%.12g, %.12g]\n",target_min,target_max);
+    printf("# accepted_concat_rate_interval=[%.12g, %.12g]\\n",rate_min,rate_max);
     if(!strcmp(curve,"hermite")) printf("# Hermite: y^%u+y=x^%u, q=%u, n=q^3, g=q(q-1)/2\n",q,q+1U,q);
     if(!strcmp(curve,"miura")) printf("# Miura C_ab: a=%u,b=%u; g=(a-1)(b-1)/2; n and field degree supplied\n",a,b);
     if(!strcmp(curve,"bbgs")) printf("# BBGS: q=%u; n,g,field degree supplied; curve existence/point count not certified\n",q);
@@ -297,9 +309,9 @@ int main(int argc,char **argv) {
         printf("%d,%s,%u,%u,%u,%u,%u,%u,>=%u,%s,%s,%u,%u,%u,%u,%u,>=%u,%u,%u,%u,%.12g,%.12g\n",
           i+1,inner_family,r->mi,r->ni,r->t,r->ki,r->ksi,r->mo,r->di,strcmp(curve,"rs")?"AG":"RS",curve,r->mo,r->no,g,r->M,r->ko,r->d,
           r->ni*r->no,r->mo*r->ko,r->di*r->d,r->logdfr,
-          (double)(r->mo*r->ko)/(double)(r->ni*r->no));
+          result_rate(r));
     }
-    fprintf(stderr,"tested=%lu candidates_meeting_target=%u displayed=%u\n",tests,nresults,nresults<top?nresults:top);
+    fprintf(stderr,"tested=%lu candidates_meeting_all_constraints=%u displayed=%u\\n",tests,nresults,nresults<top?nresults:top);
     if(stopped) fputs("Search stopped at safety/result limit; narrow the parameter ranges.\n",stderr);
     if(!nresults) puts("# no candidates met the target");
     if(!strcmp(curve,"miura")||!strcmp(curve,"bbgs"))
