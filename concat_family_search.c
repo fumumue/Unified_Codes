@@ -22,7 +22,7 @@
 #define MAX_OUTER 65535U
 #define MAX_TESTS 100000UL
 #define MAX_CELLS 100000000UL
-#define MAX_RESULTS 10000U
+#define MAX_RESULTS 2048U
 
 typedef struct {
     unsigned mi, ni, t, ki, mo, no, M, ko, d;
