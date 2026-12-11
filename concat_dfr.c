@@ -350,7 +350,8 @@ static int run_search_alternant_ag(unsigned imin,unsigned imax,
     unsigned long long kinner;
     if(Mmin==0) Mmin=(genus==0)?1U:(2U*genus);
     if(Mmax==0 || Mmax>=outer_n) Mmax=outer_n-1U;
-    if(imin<1 || imax>12 || imin>imax || nmin<2 || nmin>nmax ||
+    if(imin<1 || imax>12 || imin>imax || imin!=outer_m ||
+       imax!=outer_m || nmin<2 || nmin>nmax ||
        tmin<1 || tmin>tmax || outer_m<1 || outer_m>12 ||
        outer_n<1 || outer_n>MAX_OUTER_N || Mmin>Mmax ||
        Mmin>=outer_n || pc>0.5) {
@@ -403,6 +404,7 @@ static int run_search_alternant_ag(unsigned imin,unsigned imax,
            pc,target);
     printf("Tested=%lu; DP cells=%lu\n",search_tests,search_cells);
     puts("Inner dimension check: k_inner >= n_inner - 2*m_inner*t >= m_outer.");
+    puts("Current Unified_Codes AG concatenation adapter uses the same GF(2^m) degree inside and outside.");
     puts("AG parameters: k_outer=M+1-g; designed d_outer >= M-2g+2.");
     puts("NOTE: (n,g) must come from a verified curve/point count; this search does not construct or certify the curve.");
     puts("NOTE: DFR is a conservative bound, not the measured failure rate of the actual decoder.");
@@ -547,7 +549,7 @@ int main(int argc,char **argv)
             }
             if(immin>immax || itmin>itmax || immax>12 || outer_m>12 ||
                ag_n>MAX_OUTER_N || pc>0.5) {
-                fputs("Invalid alternant/AG family-search ranges.\n",stderr); return 2;
+                fputs("Invalid alternant/AG family-search ranges. The current AG adapter requires inner m = outer m.\n",stderr); return 2;
             }
             return run_search_alternant_ag(immin,immax,imin,imax,itmin,itmax,
                                             outer_m,ag_n,ag_g,ag_Mmin,ag_Mmax,
