@@ -198,7 +198,7 @@ int main(int argc,char **argv) {
     }
     if(!curve||!hpc||(!htarget&&!(hmin&&hmax))||pc<0.0||pc>0.5||mmin<2||mmin>mmax||mmax>16||
        nmin<2||nmin>nmax||tmin<1||tmin>tmax||top==0||target_min>target_max||
-       rate_min<0.0||rate_max>1.0||rate_min>rate_max||
+       rate_min<0.0||rate_max>1.0||rate_min>rate_max) {
         fputs("Invalid or missing required parameters.\n",stderr);usage(argv[0]);return 2;
     }
     top_limit=top;
