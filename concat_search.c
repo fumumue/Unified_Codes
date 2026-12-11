@@ -212,22 +212,26 @@ if(!strcmp(argv[a],"--channel-p")&&a+1<argc) {
             unsigned no,ko,maxn=(1U<<s)-1U;
             if(in->k<s) continue;
             for(no=2;no<=maxn;++no) {
-                double rate=(double)in->k*(double)s/((double)in->n*(double)no);
-                if(rate<rmin||rate>rmax) continue;
+                unsigned min_ko=(unsigned)ceil(rmin*(double)in->n*(double)no/(double)s);
+                unsigned max_ko=(unsigned)floor(rmax*(double)in->n*(double)no/(double)s);
+                if(min_ko<1U) min_ko=1U;
+                if(max_ko>=no) max_ko=no-1U;
+                if(min_ko>max_ko) continue;
                 outer_tails=(double *)malloc(((size_t)no+1U)*sizeof(double));
-                if(!outer_tails) { fputs("Out of memory in RS search.\\n",stderr); return 1; }
+                if(!outer_tails) { fputs("Out of memory in RS search.\n",stderr); return 1; }
                 binom_tails(no,in->log_fail,outer_tails);
-                for(ko=1;ko<no;++ko) {
-                unsigned d=no-ko+1U,t=(d-1U)/2U;
-                double ld=outer_tails[t];
-                Candidate c;
-                if(ld>-(double)target) continue;
-                memset(&c,0,sizeof(c));
-                snprintf(c.inner,sizeof(c.inner),"%s",in->family);
-                strcpy(c.outer,"RS");
-                c.ni=in->n;c.ki=in->k;c.di=in->d;c.im=in->m;c.ip=in->order;
-                c.no=no;c.ko=ko;c.do_=d;c.symbits=s;c.rate=rate;c.logdfr=ld;
-                keep_candidate(best,&count,top,&c);
+                for(ko=min_ko;ko<=max_ko;++ko) {
+                    unsigned d=no-ko+1U,t=(d-1U)/2U;
+                    double ld=outer_tails[t];
+                    double rate=(double)ko*(double)s/((double)in->n*(double)no);
+                    Candidate c;
+                    if(ld>-(double)target) continue;
+                    memset(&c,0,sizeof(c));
+                    snprintf(c.inner,sizeof(c.inner),"%s",in->family);
+                    strcpy(c.outer,"RS");
+                    c.ni=in->n;c.ki=in->k;c.di=in->d;c.im=in->m;c.ip=in->order;
+                    c.no=no;c.ko=ko;c.do_=d;c.symbits=s;c.rate=rate;c.logdfr=ld;
+                    keep_candidate(best,&count,top,&c);
                 }
                 free(outer_tails);
             }
@@ -238,16 +242,16 @@ if(!strcmp(argv[a],"--channel-p")&&a+1<argc) {
             for(q=2;q<=8;q*=2) {
                 unsigned no=q*q*q,g=q*(q-1U)/2U,symbits=2U*(unsigned)(q==2?1:q==4?2:3);
                 unsigned deg;
-                double rate=(double)in->k*(double)symbits/((double)in->n*(double)no);
-                if(in->k<symbits||rate<rmin||rate>rmax) continue;
+                if(in->k<symbits) continue;
                 outer_tails=(double *)malloc(((size_t)no+1U)*sizeof(double));
-                if(!outer_tails) { fputs("Out of memory in Hermitian search.\\n",stderr); return 1; }
+                if(!outer_tails) { fputs("Out of memory in Hermitian search.\n",stderr); return 1; }
                 binom_tails(no,in->log_fail,outer_tails);
                 for(deg=2U*g-1U;deg<no;++deg) {
                     unsigned ko=deg+1U-g,d=no-deg,t=(d-1U)/2U;
                     double ld=outer_tails[t];
+                    double rate=(double)ko*(double)symbits/((double)in->n*(double)no);
                     Candidate c;
-                    if(ko==0||ld>-(double)target) continue;
+                    if(ko==0||rate<rmin||rate>rmax||ld>-(double)target) continue;
                     memset(&c,0,sizeof(c));
                     snprintf(c.inner,sizeof(c.inner),"%s",in->family);
                     strcpy(c.outer,"Hermitian-AG");
@@ -268,7 +272,7 @@ if(!strcmp(argv[a],"--channel-p")&&a+1<argc) {
         const Candidate *c=&best[i];
         printf("%u,%s,%u,%u,%u,%u,%u,%s,%u,%u,%u,%u,%u,%u,%.9g,%.9f,%.9f\n",
           i+1,c->inner,c->ni,c->ki,c->di,c->im,c->ip,c->outer,c->no,c->ko,c->do_,
-          c->symbits,c->ni*c->no,c->ki*c->symbits,c->rate,
+          c->symbits,c->ni*c->no,c->ko*c->symbits,c->rate,
           binom_tail(c->ni,(c->di-1U)/2U,p),c->logdfr);
     }
     printf("Displayed %u candidate(s), sorted by rate descending.\n",count);
