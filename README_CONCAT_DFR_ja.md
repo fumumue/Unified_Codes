@@ -45,17 +45,25 @@
 
 ## 符号族を指定した探索：Alternant 内符号 + AG 外符号
 
-現段階の family-aware 探索は、Unified_Codes の Alternant 系内符号と one-point AG 外符号の組み合わせを対象にします。
+今回追加した family-aware 探索の第1段階は、Alternant 系内符号と one-point AG 外符号の組み合わせです。まだ全符号族の全組み合わせを網羅した段階ではありません。
+
+例：Unified_Codes で使っている C_ab 曲線のデータ（GF(2^6)、n=96、g=3）を入力する場合：
 
 ```sh
-./concat_dfr --search --inner-family alternant --outer-family ag --target-dfr 2^-128 --channel-p 0.01 --inner-m-min 9 --inner-m-max 9 --inner-n-min 100 --inner-n-max 255 --inner-t-min 2 --inner-t-max 12 --outer-ag-curve bbgs-a1-b2-q8 --outer-ag-m 9 --outer-ag-n 32705 --outer-ag-g 2037 --outer-ag-M-min 4074 --outer-ag-M-max 4074
+./concat_dfr --search --inner-family alternant --outer-family ag --target-dfr 2^-128 --channel-p 0.01 --inner-m-min 6 --inner-m-max 6 --inner-n-min 20 --inner-n-max 63 --inner-t-min 1 --inner-t-max 4 --outer-ag-curve cab-a3-b4 --outer-ag-m 6 --outer-ag-n 96 --outer-ag-g 3 --outer-ag-M-min 6 --outer-ag-M-max 20
 ```
 
-- 内符号は alt:m:n:t に対応します。設計距離は d_i >= 2t+1、二元次元の安全な下界として k_i >= n-2mt を使い、外符号のシンボル幅 m_outer 以上である候補だけを残します。
+- 内符号は Unified_Codes の alt:m:n:t に対応します。設計距離は d_i >= 2t+1、二元次元の安全な下界として k_i >= n-2mt を使い、外符号のシンボル幅 m_outer 以上である候補だけを残します。
 - 現在の Unified_Codes の AG 連接アダプターに合わせ、内外の有限体次数は同じ値に制限しています。
-- 外符号は one-point AG のパラメータ k_outer=M+1-g、設計距離 d_outer >= M-2g+2 を使います。既定では、実装側の one-point FR-VOTE が使う M >= 2g の範囲を探索します。
+- 外符号は one-point AG のパラメータ k_outer=M+1-g、設計距離 d_outer >= M-2g+2 を使います。既定の探索下限は、実装側の one-point FR-VOTE が使う M >= 2g です。
 - 内符号の BSC 失敗確率は P[Bin(n_i,p)>t] として上から評価し、その確率を使って外符号の strict BDD の DFR 上界を計算します。
-- 一致する候補は、指定範囲内で上限に達するまで全件表示します。必要なら --top N で表示数を制限できます。
+- 一致する候補は、指定範囲内で安全上限に達するまで全件表示します。必要なら --top N で表示数を制限できます。
+
+実際の AG 連接復号器側でも Alternant 系内符号を指定できます。たとえば：
+
+```sh
+./unified_codes --family ag --curve cab --a 3 --b 4 --m 6 --M 12 --concat-inner alt:6:63:2 --errors 20
+```
 
 **重要：** --outer-ag-n と --outer-ag-g は、実際に構成した曲線から確認した評価点数と種数を入力してください。この探索器自体は曲線の存在・非特異性・有理点数を再検証しません。したがって、候補一覧は入力された AG 曲線データが正しいことを前提とします。また、出力は復号器の実測DFRではなく、設計距離と保証訂正半径に基づく保守的な上界です。
 
