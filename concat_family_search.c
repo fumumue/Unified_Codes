@@ -167,7 +167,7 @@ int main(int argc,char **argv) {
     if(!strcmp(curve,"hermite")) printf("# Hermite: y^%u+y=x^%u, q=%u, n=q^3, g=q(q-1)/2\n",q,q+1U,q);
     if(!strcmp(curve,"miura")) printf("# Miura C_ab: a=%u,b=%u; g=(a-1)(b-1)/2; n and field degree supplied\n",a,b);
     if(!strcmp(curve,"bbgs")) printf("# BBGS: q=%u; n,g,field degree supplied; curve existence/point count not certified\n",q);
-    puts("rank,inner_family,m,n,t,k_lower,d_lower,outer_curve,outer_m,n_outer,g,M,k_lower,d_lower,concat_n_bits,concat_k_lower,log2_DFR_upper,rate");
+    puts("rank,inner_family,m,n,t,k_lower,d_lower,outer_curve,outer_m,n_outer,g,M,k_lower,d_lower,concat_n_bits,concat_k_selected,concat_d_lower,log2_DFR_upper,rate");
     for(unsigned mi=mmin;mi<=mmax&&!stopped;++mi) {
         unsigned maxfield=(1U<<mi);
         unsigned ni_last=nmax<maxfield?nmax:maxfield;
