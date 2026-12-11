@@ -106,7 +106,7 @@ static unsigned log2u(unsigned x) { unsigned r=0; while(x>1U){x>>=1;++r;} return
 static unsigned gcd_u(unsigned a,unsigned b) { while(b){unsigned t=a%b;a=b;b=t;}return a; }
 
 static void usage(const char *p) {
-    printf("Usage: %s --curve hermite|miura|bbgs|suzuki|rs --channel-p P --target-log2 X [options]\n",p);
+    printf("Usage: %s --curve hermite|miura|bbgs|suzuki|rs --channel-p P [--target-log2 X | --target-log2-min L --target-log2-max U] [options]\n",p);
     puts("Inner options: --inner-family goppa|alternant (default goppa)");
     puts("  --goppa-m M (fixed) or --goppa-m-min M --goppa-m-max M");
     puts("  --goppa-k K (requested dimension), --goppa-n-min/max N, --goppa-t-min/max T");
