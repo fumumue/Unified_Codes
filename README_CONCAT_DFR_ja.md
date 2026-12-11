@@ -367,3 +367,22 @@ q=8 では q0=2、g=14、評価点数 n=64、外符号の体は GF(8) です。�
 - HermiteとSuzukiは標準公式から体次数・評価点数・種数を計算します。MiuraとBBGSは入力データを使い、曲線の存在・非特異性・有理点数を独立には証明しません。
 - DFRは独立ブロックBSCとstrict BDDに基づく保守的な上界です。復号器の実測DFRではありません。
 - この段階で任意の符号族を自由に組み合わせられるわけではありません。表に示した4通りを実装済みとし、他の符号族は個別の理論アダプターが必要です。
+
+
+### DFRを指定範囲に限定する
+
+DFRが目標値より小さすぎる候補を除き、指定した区間内だけを表示するには次を使います。
+
+```sh
+./concat_family_search --curve rs \
+  --outer-m 8 --outer-n 255 \
+  --outer-k-min 160 --outer-k-max 168 \
+  --channel-p 0.01 \
+  --target-log2-min -132 --target-log2-max -128 \
+  --goppa-m 8 --goppa-k 80 \
+  --goppa-n-min 136 --goppa-n-max 144 \
+  --goppa-t-min 7 --goppa-t-max 8 \
+  --top 50 > goppa_rs_near_128.csv
+```
+
+`--target-log2-min` と `--target-log2-max` は両端を含む区間です。上の例では `-132 <= log2_DFR_upper <= -128` の候補だけを表示します。区間内では `-128` に近い（値が大きい）候補から並べます。従来の `--target-log2 -128` は、従来どおり `log2_DFR_upper <= -128` の上限指定として使えます。
