@@ -177,3 +177,37 @@ m68k-unknown-elf-gcc -O2 -std=gnu99 -m68000 -Wall -Wextra concat_dfr.c -lm -o co
 - したがって、結果は入力モデルに対する値であり、任意の符号や復号器の実性能を自動的に証明するものではありません。
 
 この初版は「独立な内符号ブロック出力」という基準モデルです。次段階では、相関・バースト誤り、重み分布やコセット情報の読み込み、複数段連接への拡張を追加できます。
+
+ 
+## HQC-RMRS を基準にした比較
+
+まず HQC-RMRS の Model 1 上界を計算し、最後に機械可読な `REFERENCE` 行を出します。
+
+```sh
+./hqc_rmrs_dfr --preset hqc1 --reference
+```
+
+出力形式：
+
+```text
+REFERENCE pstar=... log2_dfr=... rs_n=... rm_r=...
+```
+
+- `pstar` は HQC Model 1 から導いた座標誤り確率です。
+- `log2_dfr` は探索で選ばれた RM-RS 構成の DFR 上界です。
+- `rs_n` と `rm_r` は比較基準となった RM-RS のパラメータです。
+
+この値を比較対象に指定するには、`concat_dfr` の探索で `--target-log2` を使います。たとえば、REFERENCE 行から数値を読み取り、
+
+```sh
+./concat_dfr --search --target-log2 -128 --channel-p 0.0001 \
+  --inner-n-min 31 --inner-n-max 127 \
+  --inner-d-min 5 --inner-d-max 31 \
+  --outer-n-min 20 --outer-n-max 100 \
+  --outer-k-min 8 --outer-k-max 64 \
+  --outer-d-min 5 --outer-d-max 37 --top 50
+```
+
+のように実行します。上記の `-128` と `0.0001` は説明用の仮値です。実際には REFERENCE 行の `pstar` を `--channel-p` に、`log2_dfr` を `--target-log2` にそのまま指定してください。これにより、RM-RS の計算上界以下を満たす候補だけを表示します。
+
+注意：一般探索の (n,k,d) は抽象パラメータで、符号の存在や符号族への対応は証明しません。構成条件まで検査する family-aware 探索は、現段階では Alternant 内符号＋one-point AG 外符号に限られます。比較は同じ Model 1 の独立座標近似に基づく上界比較であり、公式HQC v5.1の相関を考慮したModel 2と同一ではありません。
