@@ -342,7 +342,8 @@ static int run_search_alternant_ag(unsigned imin,unsigned imax,
                                    unsigned tmin,unsigned tmax,
                                    unsigned outer_m,unsigned outer_n,
                                    unsigned genus,unsigned Mmin,unsigned Mmax,
-                                   double pc,double target,unsigned top)
+                                   double pc,double target,unsigned top,
+                                   const char *curve_name)
 {
     unsigned mi,ni,ti,M,shown;
     int stopped=0;
@@ -396,8 +397,8 @@ static int run_search_alternant_ag(unsigned imin,unsigned imax,
     if(search_count>1)
         qsort(search_results,search_count,sizeof(*search_results),cmp_candidate);
     puts("Search model: binary alternant inner BDD + one-point AG outer strict BDD.");
-    printf("Outer AG input: GF(2^%u), n=%u evaluation points, genus g=%u; "
-           "M range=%u..%u\n",outer_m,outer_n,genus,Mmin,Mmax);
+    printf("Outer AG input: curve=%s, GF(2^%u), n=%u evaluation points, genus g=%u; "
+           "M range=%u..%u\n",curve_name,outer_m,outer_n,genus,Mmin,Mmax);
     printf("Channel: BSC p=%.12g; target log2(DFR upper bound) <= %.12g\n",
            pc,target);
     printf("Tested=%lu; DP cells=%lu\n",search_tests,search_cells);
@@ -481,7 +482,7 @@ int main(int argc,char **argv)
     int hag_n=0,hag_g=0;
     double pe=-1.0,ps=0.0,pc=-1.0,li=0.0,ld,lpe,lps,target=0.0;
     int hon=0,hok=0,hod=0,hin=0,hid=0,hpc=0,hpe=0,hps=0;
-    int search=0,htarget=0;
+    int search=0,htarget=0,top_set=0;
     const char *weight_file=NULL,*inner_family=NULL,*outer_family=NULL,*ag_curve="user-supplied";
     int i,cm,wm,dm;
     for(i=1;i<argc;++i) {
@@ -509,8 +510,8 @@ int main(int argc,char **argv)
         SOPT("--inner-t-min",itmin)
         SOPT("--inner-t-max",itmax)
         SOPT("--outer-ag-m",outer_m)
-        SOPT("--outer-ag-n",ag_n)
-        SOPT("--outer-ag-g",ag_g)
+        else if(!strcmp(argv[i],"--outer-ag-n")&&i+1<argc) { hag_n=pu(argv[++i],&ag_n); if(!hag_n)return 2; }
+        else if(!strcmp(argv[i],"--outer-ag-g")&&i+1<argc) { hag_g=pu(argv[++i],&ag_g); if(!hag_g)return 2; }
         SOPT("--outer-ag-M-min",ag_Mmin)
         SOPT("--outer-ag-M-max",ag_Mmax)
         SOPT("--inner-n-max",imax)
@@ -522,10 +523,8 @@ int main(int argc,char **argv)
         SOPT("--outer-k-max",okmax)
         SOPT("--outer-d-min",odmin)
         SOPT("--outer-d-max",odmax)
-        SOPT("--top",top)
+        else if(!strcmp(argv[i],"--top")&&i+1<argc) { if(!pu(argv[++i],&top))return 2; top_set=1; }
 #undef SOPT
-        if(!strcmp(argv[i-1],"--outer-ag-n")) hag_n=1;
-        if(!strcmp(argv[i-1],"--outer-ag-g")) hag_g=1;
         else { fprintf(stderr,"Unknown/incomplete option: %s\n",argv[i]); usage(argv[0]); return 2; }
 #undef UOPT
 #undef POPT
@@ -542,7 +541,7 @@ int main(int argc,char **argv)
                !immin || !immax || !itmin || !itmax || !outer_m ||
                !hag_n || !hag_g || hpe || hps || weight_file ||
                imin || imax || idmin || idmax || omin || omax ||
-               okmin || okmax || odmin || odmax || top==0) {
+               okmin || okmax || odmin || odmax || (top_set && top==0)) {
                 fputs("Family search currently requires --inner-family alternant --outer-family ag, --channel-p, inner m/t ranges, and --outer-ag-m/n/g.\n",stderr);
                 usage(argv[0]); return 2;
             }
@@ -552,7 +551,8 @@ int main(int argc,char **argv)
             }
             return run_search_alternant_ag(immin,immax,imin,imax,itmin,itmax,
                                             outer_m,ag_n,ag_g,ag_Mmin,ag_Mmax,
-                                            pc,target,top);
+                                            pc,target,top_set?top:MAX_SEARCH_RESULTS,
+                                            ag_curve);
         }
         if(!htarget||!omin||!omax||!okmin||!okmax||!odmin||!odmax||
            top==0||omin>omax||okmin>okmax||odmin>odmax||
