@@ -151,7 +151,7 @@ typedef struct {
 
 #define MAX_SEARCH_TESTS 1000000UL
 #define MAX_SEARCH_CELLS 100000000UL
-#define MAX_SEARCH_RESULTS 100000UL
+#define MAX_SEARCH_RESULTS 10000UL
 static unsigned long search_tests, search_cells;
 static Candidate *search_results;
 static size_t search_count, search_cap;
