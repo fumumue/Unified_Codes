@@ -3,10 +3,10 @@ set -eu
 BIN=${1:-./concat_family_search}
 
 # Hermite curve, Binary Goppa inner.
-OUT=$("$BIN" --curve hermite --q 2 --channel-p 0.01 --target-log2-min -1 --target-log2-max 0 \
+OUT=$("$BIN" --curve hermite --q 2 --channel-p 0.01 --target-log2-min -1000 --target-log2-max 0 \
   --goppa-m 3 --goppa-k 3 --goppa-n-min 7 --goppa-n-max 7 \
   --goppa-t-min 1 --goppa-t-max 1 --outer-M-min 2 --outer-M-max 3)
-printf '%s\n' "$OUT" | grep -q 'curve=hermite'
+printf '%s\n' "$OUT" | grep -q 'accepted_log2_DFR_interval=\\[-1000, 0\\]'\nprintf '%s\n' "$OUT" | grep -q 'curve=hermite'
 printf '%s\n' "$OUT" | grep -q 'goppa,3,7,1,4,3,>=3,AG,hermite,2,8,1'
 
 # Miura C_ab profile.
