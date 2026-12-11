@@ -26,3 +26,5 @@ jobs:
         run: make test-hqc-rmrs-dfr
       - name: Run Alternant-inner AG-outer smoke test
         run: make test-ag-concat-alternant
+
+# Re-run family DFR checks after arithmetic and parameter validation updates.
