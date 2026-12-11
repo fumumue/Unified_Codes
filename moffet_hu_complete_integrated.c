@@ -6919,8 +6919,12 @@ static void usage(void) {
       "  -encode          additionally generate a random AG codeword, add "
       "errors,\n"
       "                    decode, and verify exact recovery (with -basic)\n"
-      "  --concat-inner goppa:m:t[:n]  one-point Newton AG + binary Goppa concatenation (default);\n"
-      "                                add --pole to opt in to multi-point AG concatenation\n"
+      "  --concat-inner SPEC  one-point Newton AG + binary alternant-family concatenation\n"
+      "                      specs: goppa:m:t[:n], alt:m:n:t, bch:m:t[:n[:b]],\n"
+      "                             srivastava:m:s[:n[:mu]], gs:m:s:t[:n]\n"
+      "                      inner field degree must match the outer AG field;\n"
+      "                      k_inner >= m; excess information bits are shortened to zero.\n"
+      "                      add --pole to opt in to multi-point AG concatenation\n"
       "  --concat-burst  inject a contiguous burst in the transmitted bit stream\n"
       "  --interleave D  interleave D adjacent inner blocks (default 1 = off)\n"
       "  -nonewton        disabled: this build requires Newton-polygon bases\n"
@@ -12725,14 +12729,15 @@ static int ag_erasure_rank(const fe *VG, int rG, const int *Z, int nz) {
   return rank;
 }
 
-/* ---- AG outer code concatenated with a binary Goppa inner code ----
+/* ---- AG outer code concatenated with a binary alternant-family inner code ----
  * Each GF(2^m) outer symbol is mapped to its m binary coordinates, with
- * remaining inner information coordinates shortened to zero.  Failed inner
- * decodes become symbol erasures.  The AG parity-check matrix then solves
+ * remaining inner information coordinates shortened to zero. Failed inner
+ * decodes become symbol erasures. The AG parity-check matrix then solves
  * H_E * e_E = H * y, uniquely when the erased columns have full rank.
  */
 /* One-point Niederreiter-style concatenation:
- *  - inner blocks are binary Goppa words;
+ *  - inner blocks are binary alternant-family words (Goppa/alternant/BCH/
+ *    Srivastava/GS);
  *  - failed inner blocks are replaced by the all-zero m-bit symbol;
  *  - the outer received word is passed directly to the ordinary Newton
  *    syndrome engine and FR-VOTE.  No outer Gen/VG/nullspace matrix is built.
@@ -12744,23 +12749,23 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
                                 int trials, int nerr, int verbose,
                                 int showv, int burst, int interleave) {
   int spec_m = 0;
-  if (!inner_spec || sscanf(inner_spec, "goppa:%d", &spec_m) != 1) {
-    fprintf(stderr, "ERROR: AG concatenation requires --concat-inner goppa:m:t[:n].\n");
+  if (!inner_spec || sscanf(inner_spec, "%*[^:]:%d", &spec_m) != 1) {
+    fprintf(stderr, "ERROR: --concat-inner needs a field-based binary code spec, e.g. goppa:m:t[:n] or alt:m:n:t.\n");
     return 2;
   }
   if (spec_m != outer_m || outer_m != FM) {
-    fprintf(stderr, "ERROR: inner Goppa and outer AG must use the same GF(2^m): inner=%d outer=%d active=%d.\n",
+    fprintf(stderr, "ERROR: inner alternant-family and outer AG must use the same GF(2^m): inner=%d outer=%d active=%d.\n",
             spec_m, outer_m, FM);
     return 2;
   }
   BinCode *In = bc_parse(inner_spec, poly);
-  if (In->kind != BC_GOPPA || !In->alt || !In->info) {
-    fprintf(stderr, "ERROR: inner code must be a binary Goppa code with an information-bit map.\n");
+  if ((In->kind != BC_GOPPA && In->kind != BC_ALT) || !In->alt || !In->info) {
+    fprintf(stderr, "ERROR: inner code must be a binary alternant-family code with an information-bit map.\n");
     bc_free(In);
     return 2;
   }
-  if (In->k != outer_m) {
-    fprintf(stderr, "ERROR: inner binary Goppa dimension must equal m exactly: k=%d, m=%d.\n",
+  if (In->k < outer_m) {
+    fprintf(stderr, "ERROR: inner binary code dimension must be at least m: k=%d, m=%d.\n",
             In->k, outer_m);
     bc_free(In);
     return 2;
@@ -13121,22 +13126,22 @@ static int ag_concat_run(const fe *Gen, const fe *VG, int npts, int kcode,
                          unsigned poly, int trials, int nerr, int verbose,
                          int showv, int burst, int interleave) {
   int spec_m = 0;
-  if (!inner_spec || sscanf(inner_spec, "goppa:%d", &spec_m) != 1) {
-    fprintf(stderr, "ERROR: AG concatenation requires --concat-inner goppa:m:t[:n].\n");
+  if (!inner_spec || sscanf(inner_spec, "%*[^:]:%d", &spec_m) != 1) {
+    fprintf(stderr, "ERROR: --concat-inner needs a field-based binary code spec, e.g. goppa:m:t[:n] or alt:m:n:t.\n");
     return 2;
   }
   if (spec_m != outer_m) {
-    fprintf(stderr, "ERROR: inner Goppa field degree m=%d does not match AG outer field degree m=%d.\n", spec_m, outer_m);
+    fprintf(stderr, "ERROR: inner alternant-family field degree m=%d does not match AG outer field degree m=%d.\n", spec_m, outer_m);
     return 2;
   }
   BinCode *In = bc_parse(inner_spec, poly);
-  if (In->kind != BC_GOPPA) {
-    fprintf(stderr, "ERROR: AG concatenation currently requires a binary Goppa inner code (goppa:m:t[:n]).\n");
+  if ((In->kind != BC_GOPPA && In->kind != BC_ALT) || !In->alt) {
+    fprintf(stderr, "ERROR: AG concatenation requires a binary alternant-family inner code (goppa, alt, BCH, Srivastava or GS).\n");
     bc_free(In);
     return 2;
   }
   if (!In->alt || !In->info || In->k < outer_m) {
-    fprintf(stderr, "ERROR: inner Goppa dimension k=%d must be >= outer field degree m=%d.\n", In->k, outer_m);
+    fprintf(stderr, "ERROR: inner binary dimension k=%d must be >= outer field degree m=%d.\n", In->k, outer_m);
     bc_free(In);
     return 2;
   }
