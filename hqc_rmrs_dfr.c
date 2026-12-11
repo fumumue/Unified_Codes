@@ -201,6 +201,7 @@ static void usage(const char *p)
          "  --target-dfr BITS        Require DFR <= 2^(-BITS), default 128\n"
          "  --ram-kb KB              RAM budget for the planning model, default 1024\n"
          "  --max-r R                Maximum RM duplication, 1..16, default 8\n"
+         "  --reference              Print machine-readable baseline for concat_dfr\n"
          "  --help                   Show this help\n\n"
          "The program searches RS[n1,k1] over GF(256), k1=security-bits/8,\n"
          "and duplicated RM(1,7) multiplicity r. It reports a Model-1 upper bound.\n"
@@ -213,7 +214,7 @@ int main(int argc, char **argv)
     unsigned security = 128U, target = 128U, ram_kb = 1024U, max_r = 8U;
     unsigned k1, r, n1;
     double pstar;
-    int i, found = 0, we_set = 0;
+    int i, found = 0, we_set = 0, reference_output = 0;
     unsigned best_n1 = 0U, best_r = 0U;
     double best_logdfr = 0.0, best_logpi = 0.0;
     unsigned long best_ram = 0UL, best_ops = 0UL;
@@ -241,6 +242,8 @@ int main(int argc, char **argv)
             if (!parse_u32(argv[++i], &target)) return 2;
         } else if (!strcmp(argv[i], "--ram-kb") && i + 1 < argc) {
             if (!parse_u32(argv[++i], &ram_kb)) return 2;
+        } else if (!strcmp(argv[i], "--reference")) {
+            reference_output = 1;
         } else if (!strcmp(argv[i], "--max-r") && i + 1 < argc) {
             if (!parse_u32(argv[++i], &max_r)) return 2;
         } else {
@@ -308,6 +311,10 @@ int main(int argc, char **argv)
     printf("  DFR upper bound         2^(%.6f)\n", best_logdfr);
     printf("  RAM planning estimate   %lu bytes\n", best_ram);
     printf("  Relative work estimate  %lu units (not CPU cycles)\n", best_ops);
+    if (reference_output) {
+        printf("REFERENCE pstar=%.17g log2_dfr=%.17g rs_n=%u rm_r=%u\\n",
+               pstar, best_logdfr, best_n1, best_r);
+    }
     puts("\nCaution: Model 1 assumes independent coordinates after replacing the exact error distribution by BSC(p*). The official v5.1 headline DFR values use the refined correlated Model 2. This tool does not certify cryptographic security or actual X68000 runtime/memory fit.");
     return 0;
 }
