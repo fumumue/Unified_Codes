@@ -14,4 +14,10 @@ OUT=$("$BIN" --search --target-dfr 2^-10 --channel-p 0.01 \
     --outer-d-min 3 --outer-d-max 6 --top 5)
 printf '%s\n' "$OUT" | grep -q 'Candidates meeting target: 36'
 
+OUT=$("$BIN" --search --target-dfr 2^-10 --p-error 1e-4 --p-erasure 2e-5 \
+    --outer-n-min 10 --outer-n-max 10 \
+    --outer-k-min 5 --outer-k-max 8 \
+    --outer-d-min 3 --outer-d-max 6 --top 3)
+printf '%s\n' "$OUT" | grep -q 'given p_e,p_s'
+
 echo "concat_dfr tests: PASS"
