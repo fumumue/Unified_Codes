@@ -115,6 +115,7 @@ static int add_inner(Inner *a,unsigned *count,const char *name,
     snprintf(x->family,sizeof(x->family),"%s",name);
     x->n=n;x->k=k;x->d=d;x->m=m;x->order=order;
     x->log_fail=binom_tail(n,(d-1U)/2U,p);
+    if(isnan(x->log_fail)) { --*count; return 0; }
     return 1;
 }
 static void keep_candidate(Candidate *best,unsigned *count,unsigned top,
@@ -155,7 +156,7 @@ int main(int argc,char **argv)
     int a;
     for(a=1;a<argc;++a) {
         if(!strcmp(argv[a],"--help")||!strcmp(argv[a],"-h")){usage(argv[0]);return 0;}
-if(!strcmp(argv[a],"--channel-p")&&a+1<argc) {
+        if(!strcmp(argv[a],"--channel-p")&&a+1<argc) {
             if(!parse_d(argv[++a],&p)) return 2;
         } else if(!strcmp(argv[a],"--rate-min")&&a+1<argc) {
             if(!parse_d(argv[++a],&rmin)) return 2;
@@ -226,6 +227,11 @@ if(!strcmp(argv[a],"--channel-p")&&a+1<argc) {
                 outer_tails=(double *)malloc(((size_t)no+1U)*sizeof(double));
                 if(!outer_tails) { fputs("Out of memory in RS search.\n",stderr); return 1; }
                 binom_tails(no,in->log_fail,outer_tails);
+                if(isnan(outer_tails[0])) {
+                    free(outer_tails);
+                    fputs("Out of memory in binomial DP.\\n",stderr);
+                    return 1;
+                }
                 for(ko=min_ko;ko<=max_ko;++ko) {
                     unsigned d=no-ko+1U,t=(d-1U)/2U;
                     double ld=outer_tails[t];
@@ -252,6 +258,11 @@ if(!strcmp(argv[a],"--channel-p")&&a+1<argc) {
                 outer_tails=(double *)malloc(((size_t)no+1U)*sizeof(double));
                 if(!outer_tails) { fputs("Out of memory in Hermitian search.\n",stderr); return 1; }
                 binom_tails(no,in->log_fail,outer_tails);
+                if(isnan(outer_tails[0])) {
+                    free(outer_tails);
+                    fputs("Out of memory in binomial DP.\\n",stderr);
+                    return 1;
+                }
                 for(deg=2U*g-1U;deg<no;++deg) {
                     unsigned ko=deg+1U-g,d=no-deg,t=(d-1U)/2U;
                     double ld=outer_tails[t];
