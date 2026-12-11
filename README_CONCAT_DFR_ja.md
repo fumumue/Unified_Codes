@@ -211,3 +211,25 @@ REFERENCE pstar=... log2_dfr=... rs_n=... rm_r=...
 のように実行します。上記の `-128` と `0.0001` は説明用の仮値です。実際には REFERENCE 行の `pstar` を `--channel-p` に、`log2_dfr` を `--target-log2` にそのまま指定してください。これにより、RM-RS の計算上界以下を満たす候補だけを表示します。
 
 注意：一般探索の (n,k,d) は抽象パラメータで、符号の存在や符号族への対応は証明しません。構成条件まで検査する family-aware 探索は、現段階では Alternant 内符号＋one-point AG 外符号に限られます。比較は同じ Model 1 の独立座標近似に基づく上界比較であり、公式HQC v5.1の相関を考慮したModel 2と同一ではありません。
+
+
+### 比較を一括実行するスクリプト
+
+`compare_hqc_rmrs.sh` は、HQC-RMRS の基準計算、`pstar` と `log2_dfr` の抽出、代替候補の探索を続けて実行します。
+
+例（HQC-1 の RMRS 基準と、Alternant 内符号＋AG 外符号を比較）：
+
+```sh
+sh compare_hqc_rmrs.sh hqc1 \
+  --inner-family alternant --outer-family ag \
+  --inner-m-min 6 --inner-m-max 6 \
+  --inner-n-min 20 --inner-n-max 63 \
+  --inner-t-min 1 --inner-t-max 4 \
+  --outer-ag-curve cab-a3-b4 --outer-ag-m 6 \
+  --outer-ag-n 96 --outer-ag-g 3 \
+  --outer-ag-M-min 6 --outer-ag-M-max 20
+```
+
+HQC-3/HQC-5 は先頭の preset 名を `hqc3` / `hqc5` に変更します。スクリプトは `hqc_rmrs_dfr` と `concat_dfr` の実行ファイルがカレントディレクトリにあることを前提とします。
+
+このスクリプトが行うのは、HQC-RMRS の Model 1 上界と同じ `pstar` を使った比較です。代替符号の DFR も保証距離に基づく保守的な上界なので、実測値や公式 Model 2 の値ではありません。現時点で符号族の構成条件まで確認する探索は Alternant×AG アダプターだけです。一般探索は (n,k,d) の抽象候補です。
