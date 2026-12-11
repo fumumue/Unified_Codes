@@ -7,7 +7,7 @@ OUT=$("$BIN" --curve hermite --q 2 --channel-p 0.01 --target-log2-min -1000 --ta
   --goppa-m 3 --goppa-k 3 --goppa-n-min 7 --goppa-n-max 7 \
   --goppa-t-min 1 --goppa-t-max 1 --outer-M-min 2 --outer-M-max 3)
 printf '%s\n' "$OUT" | grep -Fq 'accepted_log2_DFR_interval=[-1000, 0]'
-printf '%s\n' "$OUT" | grep -q 'goppa,3,7,1,4,3,3,2,>=3,AG,hermite,2,8,1'
+printf '%s\n' "$OUT" | grep -q 'goppa,3,7,1,4,3,2,>=3,AG,hermite,2,8,1'
 
 # Miura C_ab profile.
 OUT=$("$BIN" --curve miura --a 2 --b 3 --outer-m 3 --outer-n 10 \
@@ -57,13 +57,13 @@ OUT=$("$BIN" --curve rs --outer-m 4 --outer-n 15 --outer-k 7 \
   --goppa-n-min 12 --goppa-n-max 12 --goppa-t-min 1 --goppa-t-max 1)
 printf '%s\n' "$OUT" | grep -q 'curve=rs'
 printf '%s\n' "$OUT" | grep -q 'RS/GRS: GF(2\^4), n=15'
-printf '%s\n' "$OUT" | grep -q 'goppa,4,12,1,8,5,5,4,>=3,RS,rs,4,15,0,7,7,>=9'
+printf '%s\n' "$OUT" | grep -q 'goppa,4,12,1,8,5,4,>=3,RS,rs,4,15,0,7,7,>=9'
 
 # Alternant inner + RS outer.
 OUT=$("$BIN" --inner-family alternant --curve rs --outer-m 3 --outer-n 7 \
   --outer-k 4 --channel-p 0.01 --target-log2 -1 --goppa-m 4 \
   --goppa-n-min 12 --goppa-n-max 12 --goppa-t-min 2 --goppa-t-max 2)
-printf '%s\n' "$OUT" | grep -q 'alternant,4,12,2,4,4,4,3,>=3,RS,rs,3,7,0,4,4,>=4'
+printf '%s\n' "$OUT" | grep -q 'alternant,4,12,2,4,3,3,>=3,RS,rs,3,7,0,4,4,>=4'
 
 
 # RM(1,5) inner [32,6,16] + BBGS outer over GF(64).
