@@ -392,6 +392,20 @@ RSRM・Goppa との比較や連接符号のパラメータ最適化も行いま�
 Miura 曲線のエンジンは含まれていないため、`--suggest-param` で Miura 曲線を
 探索することはできません。
 
+## 汎用連接符号のDFR計算・目標値探索
+
+**concat_dfr** は、符号族を固定せず、内符号のブロック誤り・消失確率と外符号の保証最小距離から二段連接符号のDFRを計算します。目標DFRを指定したパラメータ範囲探索にも対応しました。計算モデル、コマンド例、上界と実測値の違いは [README_CONCAT_DFR_ja.md](README_CONCAT_DFR_ja.md) を参照してください。
+
+```sh
+make concat_dfr test-concat-dfr
+./concat_dfr --search --target-dfr 2^-128 --channel-p 0.01 \
+  --inner-n-min 63 --inner-n-max 127 --inner-d-min 7 --inner-d-max 15 \
+  --outer-n-min 40 --outer-n-max 100 --outer-k-min 20 --outer-k-max 60 \
+  --outer-d-min 9 --outer-d-max 41 --top 20
+```
+
+探索で列挙する (n,k,d) は抽象的な候補です。各パラメータを持つ符号の存在や、RS/BCH/Goppa/AG等の符号族での実現可能性は別途検証が必要です。
+
 ## HQC-RMRS の理論 DFR とパラメータ探索
 
 `hqc_rmrs_dfr.c` は、複製 RM(1,7) 内符号と短縮 RS 外符号の連接符号について、HQC v5.1 の Model 1 に基づく理論 DFR 上界を計算し、目標 DFR と RAM 計画上限を満たす候補を探索します。固定重みから座標誤り確率を導き、内側 RM 符号の改良上界と外側 RS 符号の二項分布上界を組み合わせます。
