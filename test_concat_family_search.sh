@@ -1,25 +1,48 @@
 #!/bin/sh
 set -eu
 BIN=${1:-./concat_family_search}
+
+# Hermite curve, Binary Goppa inner.
 OUT=$("$BIN" --curve hermite --q 2 --channel-p 0.01 --target-log2 -1 \
-  --goppa-m-min 3 --goppa-m-max 3 --goppa-n-min 7 --goppa-n-max 7 \
+  --goppa-m 3 --goppa-k 3 --goppa-n-min 7 --goppa-n-max 7 \
   --goppa-t-min 1 --goppa-t-max 1 --outer-M-min 2 --outer-M-max 3)
 printf '%s\n' "$OUT" | grep -q 'curve=hermite'
-printf '%s\n' "$OUT" | grep -q 'binary-goppa,3,7,1,4,>=3,hermite,2,8,1'
-printf '%s\n' "$OUT" | grep -q 'rank,inner_family'
+printf '%s\n' "$OUT" | grep -q 'goppa,3,7,1,4,3,>=3,AG,hermite,2,8,1'
 
+# Miura C_ab profile.
 OUT=$("$BIN" --curve miura --a 2 --b 3 --outer-m 3 --outer-n 10 \
-  --channel-p 0.01 --target-log2 -1 --goppa-m-min 4 --goppa-m-max 4 \
+  --channel-p 0.01 --target-log2 -1 --goppa-m 4 \
   --goppa-n-min 15 --goppa-n-max 15 --goppa-t-min 1 --goppa-t-max 1 \
   --outer-M-min 2 --outer-M-max 3)
 printf '%s\n' "$OUT" | grep -q 'curve=miura'
 printf '%s\n' "$OUT" | grep -q 'Miura C_ab: a=2,b=3'
 
+# BBGS profile.
 OUT=$("$BIN" --curve bbgs --q 4 --outer-m 6 --outer-n 20 --outer-g 2 \
-  --channel-p 0.01 --target-log2 -1 --goppa-m-min 6 --goppa-m-max 6 \
+  --channel-p 0.01 --target-log2 -1 --goppa-m 6 \
   --goppa-n-min 32 --goppa-n-max 32 --goppa-t-min 1 --goppa-t-max 1 \
   --outer-M-min 4 --outer-M-max 5)
 printf '%s\n' "$OUT" | grep -q 'curve=bbgs'
 printf '%s\n' "$OUT" | grep -q 'BBGS: q=4'
+
+# Suzuki curve: q=8, q0=2, n=64, genus=28 over GF(8).
+OUT=$("$BIN" --curve suzuki --q 8 --channel-p 0.01 --target-log2 -1 \
+  --goppa-m 7 --goppa-n-min 15 --goppa-n-max 15 \
+  --goppa-t-min 1 --goppa-t-max 1 --outer-M-min 56 --outer-M-max 56)
+printf '%s\n' "$OUT" | grep -q 'Suzuki:.*q=8, q0=2, n=q\^2=64, g=q0(q-1)=14'
+
+# RS outer and requested inner dimension.
+OUT=$("$BIN" --curve rs --outer-m 4 --outer-n 15 --outer-k 7 \
+  --channel-p 0.01 --target-log2 -1 --goppa-m 4 --goppa-k 5 \
+  --goppa-n-min 12 --goppa-n-max 12 --goppa-t-min 1 --goppa-t-max 1)
+printf '%s\n' "$OUT" | grep -q 'outer=rs'
+printf '%s\n' "$OUT" | grep -q 'RS/GRS: GF(2\^4), n=15'
+printf '%s\n' "$OUT" | grep -q 'goppa,4,12,1,8,5,>=3,RS,rs,4,15,0,7,7,>=9'
+
+# Alternant inner + RS outer.
+OUT=$("$BIN" --inner-family alternant --curve rs --outer-m 3 --outer-n 7 \
+  --outer-k 4 --channel-p 0.01 --target-log2 -1 --goppa-m 4 \
+  --goppa-n-min 12 --goppa-n-max 12 --goppa-t-min 2 --goppa-t-max 2)
+printf '%s\n' "$OUT" | grep -q 'alternant,4,12,2,4,4,>=3,RS,rs,3,7,0,4,4,>=4'
 
 echo "concat family DFR tests: PASS"
