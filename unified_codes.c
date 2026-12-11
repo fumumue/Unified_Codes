@@ -7002,6 +7002,10 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
                                 const char *inner_spec, unsigned poly,
                                 int trials, int nerr, int verbose,
                                 int showv, int burst, int interleave);
+static int ag_dfr_report(const char *inner_spec, unsigned poly, int m, int nout,
+                         int D, const char *ber_s, const char *hqc_s, int T,
+                         double prec, long maxt, unsigned seed, int verbose,
+                         int exact_k);
 
 int noize_run(int argc, char **argv) {
   const char *terms = "16,0;0,1;15,4;12,16", *polespec = NULL,
@@ -7015,6 +7019,10 @@ int noize_run(int argc, char **argv) {
       nerr = 256, force = 1, fixed_value_req = 0, run_common_binary = 0,
       encode_requested = 0, run_ecp = 0, concat_burst = 0,
       concat_interleave = 1;
+  int ag_dfr = 0, ag_dfr_trials = 1000;
+  const char *ag_ber = NULL, *ag_hqc = NULL;
+  double ag_dfr_prec = 0.3;
+  long ag_dfr_max = 200000;
   for (int i = 1; i < argc; ++i) {
     { /* accept --force / --fr / --bms / --vote / --basic / --list as well as
          -force ... */
@@ -7076,6 +7084,18 @@ int noize_run(int argc, char **argv) {
     else if (!strcmp(argv[i], "--concat-inner") && i + 1 < argc) {
       concat_inner = argv[++i];
       encode_requested = 1;
+    } else if (!strcmp(argv[i], "--dfr")) {
+      ag_dfr = 1;
+    } else if (!strcmp(argv[i], "--ber") && i + 1 < argc) {
+      ag_ber = argv[++i];
+    } else if (!strcmp(argv[i], "--hqc") && i + 1 < argc) {
+      ag_hqc = argv[++i];
+    } else if (!strcmp(argv[i], "--dfr-trials") && i + 1 < argc) {
+      ag_dfr_trials = atoi(argv[++i]);
+    } else if (!strcmp(argv[i], "--dfr-prec") && i + 1 < argc) {
+      ag_dfr_prec = atof(argv[++i]);
+    } else if (!strcmp(argv[i], "--dfr-max") && i + 1 < argc) {
+      ag_dfr_max = atol(argv[++i]);
     } else if (!strcmp(argv[i], "--concat-burst")) {
       concat_burst = 1;
     } else if (!strcmp(argv[i], "--interleave") && i + 1 < argc) {
@@ -7816,6 +7836,17 @@ int noize_run(int argc, char **argv) {
             return 1;
           }
     }
+    if (concat_inner && ag_dfr) {
+      int D = degG - 2 * GENUS + 1;
+      printf("# DFR: outer multi-point AG n=%d, D=degG-2g+1=%d (erasure "
+             "capacity is really rank(H_E)-limited: approximation)\n", npts, D);
+      int rc0 = ag_dfr_report(concat_inner, poly, m_bits, npts, D, ag_ber,
+                              ag_hqc, ag_dfr_trials, ag_dfr_prec, ag_dfr_max,
+                              seed, verbose, 0);
+      free(Gen); free(R0); free(LG.B); free(LF.B); free(LH.B);
+      free(VG); free(VF); free(VH);
+      return rc0;
+    }
     if (concat_inner) {
       int rc = ag_concat_run(Gen, VG, npts, kcode, rG, m_bits,
                              concat_inner, poly, trials, nerr, verbose,
@@ -8324,6 +8355,18 @@ int noize_run(int argc, char **argv) {
     printf("# one-point AG outer code: [n=%d,k=%d] over GF(2^%d), "
            "Newton check functions; designed distance >= %d\n",
            npts, npts - kcode, m_bits, M - 2 * GENUS + 2);
+    if (ag_dfr) {
+      int D = M - 2 * GENUS + 1;
+      printf("# DFR: outer AG n=%d, D=M-2g+1=%d (FR-VOTE corrects floor(D/2) "
+             "symbol errors; failed inner blocks enter as errors -> read the "
+             "'HQC-style' line)\n", npts, D);
+      int rc0 = ag_dfr_report(concat_inner, poly, m_bits, npts, D, ag_ber,
+                              ag_hqc, ag_dfr_trials, ag_dfr_prec, ag_dfr_max,
+                              seed, verbose, 1);
+      for (int i = 0; i < nbasis; ++i) free(basis[i].val);
+      if (via_newton[best]) { free(NB[best].rho); free(NB[best].ei); free(NB[best].ej); }
+      return rc0;
+    }
     int rc = ag_concat_frvote_run(npts, kcode, m_bits, concat_inner, poly,
                                   trials, nerr, verbose, show_values,
                                   concat_burst, concat_interleave);
@@ -12370,6 +12413,7 @@ static int dfr_trial(const BinCode *B, int symbits, int w, int *perm,
  * global budget of 20*g_dfr_max extra trials.  The bracket uses the Wilson
  * bounds and counts all neglected mass in the upper end. */
 static double g_dfr_prec = 0.3;
+static int g_dfr_quiet = 0;
 static long g_dfr_max = 200000;
 typedef struct {
   int w;
@@ -12472,7 +12516,7 @@ static void dfr_scan(const BinCode *B, int symbits, long double p, int T,
              W[i].nA, W[i].T, W[i].nB, W[i].T, W[i].T);
   }
   b[2] += *pruned; /* unresolved mass counted as the worst case */
-  if (domw >= 0)
+  if (domw >= 0 && !g_dfr_quiet)
     printf("# most of the failure probability comes from weight %d "
            "(%.1Lf%% of the point estimate)\n",
            domw,
@@ -12658,6 +12702,174 @@ static long double dfr_parse_p(const char *s) {
   return strtold(s, NULL);
 }
 
+static int ag_dfr_report(const char *inner_spec, unsigned poly, int m, int nout,
+                         int D, const char *ber_s, const char *hqc_s, int T,
+                         double prec, long maxt, unsigned seed, int verbose,
+                         int exact_k) {
+  long double p;
+  if (D < 0) { fprintf(stderr, "DFR: D=%d is negative\n", D); return 2; }
+  rng_s ^= (uint64_t)seed * 0x9E3779B97F4A7C15ULL;
+  for (int i = 0; i < 8; ++i) (void)rnd();
+  if (hqc_s) {
+    int hn, hw, hwr, hwe;
+    if (sscanf(hqc_s, "%d:%d:%d:%d", &hn, &hw, &hwr, &hwe) != 4 || hn < 2 ||
+        hw < 1 || hwr < 1 || hwe < 0 || hw > hn || hwr > hn || hwe > hn)
+      die("--hqc needs n:w:wr:we, e.g. 17669:66:75:75");
+    p = dfr_hqc_p(hn, hw, hwr, hwe);
+    printf("# HQC noise model: n=%d w=%d wr=%d we=%d -> BSC p = %.6Lf\n",
+           hn, hw, hwr, hwe, p);
+  } else if (ber_s) p = dfr_parse_p(ber_s);
+  else die("--dfr needs --ber p or --hqc n:w:wr:we");
+  if (!(p > 0.0L && p < 1.0L)) die("need 0 < p < 1");
+  if (T < 1) die("--dfr-trials must be >= 1");
+  g_dfr_prec = prec;
+  g_dfr_max = maxt < T ? T : maxt;
+  BinCode *In = bc_parse(inner_spec, poly);
+  if (exact_k ? In->k != m : In->k < m) {
+    fprintf(stderr, "DFR: inner k=%d does not fit outer symbol bits m=%d\n",
+            In->k, m);
+    bc_free(In);
+    return 2;
+  }
+  dfr_concat(In, nout, D, m, p, T, 0, NULL, verbose);
+  bc_free(In);
+  return 0;
+}
+
+/* ================= reverse design: target DFR -> best parameters ===========
+ * For a given BSC(p) and target DFR, search RS-outer / binary-inner
+ * concatenations and report, per inner code, the outer RS[n,k] with the
+ * LARGEST k whose DFR upper bound stays <= target.  The inner block outcome
+ * is measured (dfr_scan, Wilson z=4 UPPER end, so the choice is conservative)
+ * or exact for bounded-distance codes; the outer part is exact.
+ * Ranking: overall rate  k_out*m / (n_out*n_in). */
+typedef struct {
+  char spec[64];
+  int m, nin, kin, n, k;
+  long double ps_s, ps_e, dfr;
+  double rate;
+} DesignRes;
+static int design_cmp(const void *x, const void *y) {
+  const DesignRes *a = x, *b = y;
+  return (a->rate < b->rate) - (a->rate > b->rate);
+}
+static int dfr_design(long double p, long double target, int mlo, int mhi,
+                      const char *inner_list, long maxbits, int T,
+                      int use_era, unsigned poly) {
+  char (*specs)[64] = NULL;
+  int *spec_m = NULL, ns = 0, cap = 0;
+  DesignRes *R = calloc(4096, sizeof *R);
+  int nr = 0;
+  if (!R) die("out of memory");
+  g_fht = 1; /* RM(1,m): ML decoding, as HQC does */
+  g_dfr_quiet = 1;
+#define ADD_SPEC(mm, ...)                                                      \
+  do {                                                                         \
+    if (ns == cap) {                                                           \
+      cap = cap ? cap * 2 : 256;                                               \
+      specs = realloc(specs, (size_t)cap * sizeof *specs);                     \
+      spec_m = realloc(spec_m, (size_t)cap * sizeof *spec_m);                  \
+      if (!specs || !spec_m) die("out of memory");                             \
+    }                                                                          \
+    snprintf(specs[ns], 64, __VA_ARGS__);                                      \
+    spec_m[ns++] = (mm);                                                       \
+  } while (0)
+  for (int m = mlo; m <= mhi; ++m) {
+    if (inner_list) {
+      char *buf = strdup(inner_list), *sv = NULL;
+      for (char *q = strtok_r(buf, ",", &sv); q; q = strtok_r(NULL, ",", &sv))
+        ADD_SPEC(m, "%s", q);
+      free(buf);
+      continue;
+    }
+    if (m <= 8)
+      for (int c = 2; c <= 12; ++c) ADD_SPEC(m, "drm:%d", c);
+    for (int j = (m - 1 > 3 ? m - 1 : 3); j <= 9; ++j) ADD_SPEC(m, "rm:1:%d", j);
+    for (int j = 4; j <= 8; ++j) {
+      int kk = 1 + j + j * (j - 1) / 2;
+      if (kk >= m) ADD_SPEC(m, "rm:2:%d", j);
+    }
+    ADD_SPEC(m, "golay");
+    ADD_SPEC(m, "golay24");
+    for (int j = 5; j <= 8; ++j) {
+      int n = (1 << j) - 1;
+      for (int t = 1; t <= 40 && 2 * t < n && t * j <= n - m; ++t) {
+        if (dfr_tail(n, p, t) > 0.5L) continue; /* hopeless: skip */
+        ADD_SPEC(m, "bch:%d:%d", j, t);
+      }
+    }
+    for (int j = 6; j <= 8; ++j) {
+      int n = 1 << j;
+      for (int t = 2; t <= 40 && 2 * t < n && t * j <= n - m; ++t) {
+        if (dfr_tail(n, p, t) > 0.5L) continue;
+        ADD_SPEC(m, "goppa:%d:%d", j, t);
+      }
+    }
+  }
+#undef ADD_SPEC
+  printf("# reverse design: BSC p = %.6Lf, target DFR <= 2^%.2Lf, %d candidate "
+         "inner codes, outer = RS over GF(2^m), m = %d..%d%s\n",
+         p, log2l(target), ns, mlo, mhi,
+         maxbits > 0 ? ", binary length limited" : "");
+  printf("# model: %s; inner failure probabilities use the UPPER Wilson bound "
+         "(z=4), so the reported DFR is conservative\n",
+         use_era ? "inner detected failures are erasures (as run_concat decodes)"
+                 : "every inner failure is a plain error (HQC-style)");
+  for (int ci = 0; ci < ns && nr < 4095; ++ci) {
+    int m = spec_m[ci];
+    BinCode *In = bc_parse(specs[ci], poly);
+    if (In->k < m || In->n > 4096) { bc_free(In); continue; }
+    long double a[3], b[3], pr;
+    dfr_scan(In, m, p, T, 0, a, b, &pr);
+    long double s_ = use_era ? a[2] : 0.0L;
+    long double e_ = use_era ? b[2] : a[2] + b[2];
+    if (s_ + e_ >= 0.5L) { bc_free(In); continue; }
+    int nmax = (1 << m) - 1;
+    if (maxbits > 0 && maxbits / In->n < nmax) nmax = (int)(maxbits / In->n);
+    if (nmax < 2) { bc_free(In); continue; }
+    int n = nmax, lo = 0, hi = n - 1; /* D = n-k, smallest D with DFR<=target */
+    if (dfr_outer(n, hi, s_, e_) > target) { bc_free(In); continue; }
+    while (lo < hi) {
+      int mid = (lo + hi) / 2;
+      if (dfr_outer(n, mid, s_, e_) <= target) hi = mid; else lo = mid + 1;
+    }
+    DesignRes *r = &R[nr++];
+    snprintf(r->spec, sizeof r->spec, "%s", specs[ci]);
+    r->m = m; r->nin = In->n; r->kin = In->k; r->n = n; r->k = n - lo;
+    r->ps_s = s_; r->ps_e = e_;
+    r->dfr = dfr_outer(n, lo, s_, e_);
+    r->rate = (double)r->k * m / ((double)n * In->n);
+    bc_free(In);
+  }
+  if (!nr) {
+    printf("# no candidate reaches the target; try larger --max-bits, "
+           "stronger inner codes (--design-inner), or a larger --design-m\n");
+    free(R); free(specs); free(spec_m);
+    return 1;
+  }
+  qsort(R, (size_t)nr, sizeof *R, design_cmp);
+  printf("# rank  inner               m   RS[n,k,d]          binary_len  info_bits"
+         "  rate     inner_fail(s,e)           log2(DFR)\n");
+  int show = nr < 12 ? nr : 12;
+  for (int i = 0; i < show; ++i) {
+    DesignRes *r = &R[i];
+    printf("# %-4d  %-18s %-3d RS[%d,%d,%d]%*s %-10ld %-10d %.5f  (%.2Le,%.2Le)  %.2Lf\n",
+           i + 1, r->spec, r->m, r->n, r->k, r->n - r->k + 1,
+           (int)(14 - 0), "", (long)r->n * r->nin, r->k * r->m, r->rate,
+           r->ps_s, r->ps_e, log2l(r->dfr));
+  }
+  DesignRes *B = &R[0];
+  printf("# BEST: outer RS[%d,%d,%d] over GF(2^%d), inner %s [n=%d,k=%d]; "
+         "binary length %ld, %d information bits, rate %.5f, DFR <= 2^%.2Lf\n",
+         B->n, B->k, B->n - B->k + 1, B->m, B->spec, B->nin, B->kin,
+         (long)B->n * B->nin, B->k * B->m, B->rate, log2l(B->dfr));
+  printf("# verify: codes --code concat --m %d --len %d --k %d --inner %s "
+         "--dfr --ber %.6Lf --dfr-prec 0.02 --dfr-max 2000000\n",
+         B->m, B->n, B->k, B->spec, p);
+  free(R); free(specs); free(spec_m);
+  return 0;
+}
+
 /* ================= command line ================= */
 static void usage(void) {
   puts(
@@ -12726,6 +12938,14 @@ static void usage(void) {
       "  --dfr-prec x    refine until the bracket is within x of the estimate (default 0.3)\n"
       "  --dfr-max N     at most N trials at one weight (default 200000)\n"
       "  --dfr-sim N     cross-check by N end-to-end simulations (bch..., concat)\n"
+      "  --design        REVERSE design: given --dfr-target X and --ber p / --hqc ...,\n"
+      "                  search RS-outer/binary-inner concatenations and print the best\n"
+      "                  parameters (largest rate with DFR <= X); X like 2^-128\n"
+      "  --dfr-target X  target decoding failure probability (with --design)\n"
+      "  --design-m lo:hi    outer field degrees to search (default: --m, or 8)\n"
+      "  --design-inner L    comma list of inner specs (default: drm/rm/golay/bch/goppa sweep)\n"
+      "  --max-bits N        limit the total binary length n_out*n_in (e.g. 17664 for HQC)\n"
+      "  --design-no-erasure treat every inner failure as an error (HQC-style)\n"
       "  --dfr-outer n:D concat: outer code of length n correcting 2E+S <= D (e.g. an AG\n"
       "                  outer code: D = d-1); replaces the built-in RS outer code\n"
       "  -show-values    print vectors / error values\n"
@@ -12948,6 +13168,9 @@ int codes_run(int argc, char **argv) {
       rmr = 2, use_ecp = 0, dv = 3, dc = 6;
   const char *mode = "demo";
   int dfr = 0, dfr_trials = 1000;
+  int design = 0, design_mlo = 0, design_mhi = 0, design_noera = 0;
+  long design_maxbits = 0;
+  const char *design_inner = NULL, *target_s = NULL;
   long dfr_sim = 0;
   const char *ber_s = NULL, *hqc_s = NULL, *dfr_outer_s = NULL;
   const char *compare_s = NULL, *auto_same_rate_s = NULL;
@@ -13041,6 +13264,20 @@ int codes_run(int argc, char **argv) {
       trials = atoi(argv[++i]);
     else if (flag(argv[i], "dfr"))
       dfr = 1;
+    else if (!strcmp(argv[i], "--design"))
+      design = 1;
+    else if (!strcmp(argv[i], "--dfr-target") && i + 1 < argc)
+      target_s = argv[++i];
+    else if (!strcmp(argv[i], "--design-m") && i + 1 < argc) {
+      if (sscanf(argv[++i], "%d:%d", &design_mlo, &design_mhi) != 2 ||
+          design_mlo < 2 || design_mhi > MAXM || design_mlo > design_mhi)
+        die("--design-m needs lo:hi with 2 <= lo <= hi <= %d", MAXM);
+    } else if (!strcmp(argv[i], "--design-inner") && i + 1 < argc)
+      design_inner = argv[++i];
+    else if (!strcmp(argv[i], "--max-bits") && i + 1 < argc)
+      design_maxbits = atol(argv[++i]);
+    else if (!strcmp(argv[i], "--design-no-erasure"))
+      design_noera = 1;
     else if (!strcmp(argv[i], "--ber") && i + 1 < argc)
       ber_s = argv[++i];
     else if (!strcmp(argv[i], "--hqc") && i + 1 < argc)
@@ -13090,6 +13327,10 @@ int codes_run(int argc, char **argv) {
     die("--error-rate must be between 0 and 1");
   if (error_rate_set && errors_explicit)
     die("use either --errors or --error-rate, not both");
+  if (design) {
+    dfr = 1;
+    if (!target_s) die("--design needs --dfr-target X (e.g. 2^-128)");
+  }
   if (dfr) {
     if (dfr_trials < 1)
       die("--dfr-trials must be >= 1");
@@ -13140,6 +13381,13 @@ int codes_run(int argc, char **argv) {
   rng_s ^= (uint64_t)seed * 0x9E3779B97F4A7C15ULL;
   for (int i = 0; i < 8; ++i)
     (void)rnd();
+  if (design) {
+    long double tg = dfr_parse_p(target_s);
+    if (!(tg > 0.0L && tg < 1.0L)) die("--dfr-target must satisfy 0 < X < 1");
+    if (!design_mlo) design_mlo = design_mhi = (m ? m : 8);
+    return dfr_design(dfr_p, tg, design_mlo, design_mhi, design_inner,
+                      design_maxbits, dfr_trials, !design_noera, poly);
+  }
   if (auto_same_rate_s) {
     if (compare_s) die("--auto-same-rate cannot be combined with --compare");
     if (input_path || output_path || strcmp(mode, "demo") || nera || dfr)
@@ -13427,7 +13675,8 @@ int main(int argc, char **argv) {
   } else {
     /* --code / --mode anywhere on the line selects the classical family */
     for (int i = 1; i < argc; ++i)
-      if (!strcmp(argv[i], "--code") || !strcmp(argv[i], "--mode")) {
+      if (!strcmp(argv[i], "--code") || !strcmp(argv[i], "--mode") ||
+          !strcmp(argv[i], "--design")) {
         fam = 1;
         break;
       }
