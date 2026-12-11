@@ -115,24 +115,55 @@ Hermite は (q) を 2 のべきとして指定します。実装では
 
 ### 4.3 Miura (C_{a,b}) 型
 
-```sh
+一般の Miura 入力では、互いに素な a,b に対して属数の上界
+[
+g\le\frac{(a-1)(b-1)}2
+]
+を使います。滑らかなアフィン曲線である場合に等号が成立します。有限体次数と評価点数は入力しますが、任意の入力値が実在する曲線に対応するとは限りません。
+
+**重要：有理点数の上界も検査します。** GF(Q) 上の種数 g の滑らかな射影曲線には Serre の上界
+[
+#C(\mathbb F_Q)\le Q+1+g\lfloor2\sqrt Q\rfloor
+]
+があります。Miura の一点モデルでは無限遠点を1個除いて評価するため、
+[
+n_o\le Q+g\lfloor2\sqrt Q\rfloor
+]
+でなければなりません。探索プログラムは、この必要条件を超える入力を拒否します。ただし上界以内であっても、曲線の存在や指定数の点の存在を証明したことにはなりません。
+
+#### 具体例：GF(256) 上の Miura C_3^4
+
+文献に掲載された次の具体的な曲線を対象に、専用プログラムで全アフィン点を列挙できます。
+
+[
+y^3+\alpha^{101}y=x^4+\alpha^{29}x^2+\alpha^{18}x+1,
+]
+ここで \alpha は \alpha^8+\alpha^4+\alpha^3+\alpha^2+1=0 を満たす GF(256) の原始元です。この曲線はアフィン有理点352個を持ち、無限遠点を加えた353個は種数3の Serre 上界に一致します。
+
+~~~sh
+make miura_c34_verify
+./miura_c34_verify
+make test-miura-c34
+~~~
+
+この確認済み曲線に対する探索例：
+
+~~~sh
 ./concat_family_search \
   --inner-family goppa \
   --curve miura --a 3 --b 4 \
-  --outer-m 8 --outer-n 4096 \
-  --goppa-m-min 8 --goppa-m-max 8 \
+  --outer-m 8 --outer-n 352 \
+  --goppa-m 8 --goppa-k 8 \
   --goppa-n-min 16 --goppa-n-max 16 \
   --goppa-t-min 1 --goppa-t-max 1 \
-  --outer-M-min 3780 --outer-M-max 3783 \
+  --outer-M-min 250 --outer-M-max 251 \
   --channel-p 0.01 --target-log2-min -132 --target-log2-max -128 \
-  --rate-min 0.40 --rate-max 0.50 --sort rate --top 10
-```
+  --rate-min 0.30 --rate-max 0.40 --sort rate --top 10
+~~~
 
-(gcd(a,b)=1) が必要で、属数は
-[
-g=\frac{(a-1)(b-1)}2
-]
-で計算します。有限体次数 `--outer-m` と評価点数 `--outer-n` は利用者が入力します。プログラムは、その組み合わせで曲線が存在するか、指定数の相異なる有理評価点があるかを証明しません。
+この例の符号化率は約35.37%です。したがって、前に使っていた40〜50%の条件には入りません。以前の GF(256)、種数3、評価点4096という入力は点数上界に反するため、候補から除外されます。
+
+点数検査プログラムは、この具体的な方程式の全アフィン点を列挙します。任意の C_{a,b} 曲線の点数を自動探索するものではありません。
 
 ### 4.4 BBGS 曲線
 
