@@ -1,6 +1,6 @@
 /*
  * concat_family_search.c
- * Theoretical DFR search: binary Goppa inner code + one-point AG outer code.
+ * Theoretical DFR search: Goppa/Alternant/RM inner code + RS/one-point AG outer code.
  * C99, no codeword/generator construction.
  *
  * Goppa assumptions: binary square-free Goppa code, [n_i, >= n_i-m_i*t, >=2t+1].
@@ -9,7 +9,8 @@
  * Hermite profile: y^q+y=x^(q+1) over GF(q^2), n=q^3, g=q(q-1)/2.
  * Miura C_ab profile: gcd(a,b)=1, g=(a-1)(b-1)/2; n and field degree supplied.
  * BBGS profile: q, field degree, n and genus supplied by the caller.
- * Miura/BBGS n,g are inputs, not independently certified by this program.
+ * Suzuki uses its standard profile; Miura/BBGS n,g are inputs, not independently certified.
+ * RM(r,m): [2^m, sum_{j=0}^r C(m,j), 2^(m-r)] exactly.
  */
 #include <errno.h>
 #include <math.h>
