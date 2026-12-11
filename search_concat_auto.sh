@@ -98,13 +98,14 @@ HEADER='rank,inner_family,m,n,t,k_lower,k_inner_selected,d_inner_lower,outer_fam
 runs=0
 partial=0
 
-for om in $(seq "$OMIN" "$OMAX"); do
+om=$OMIN
+while [ "$om" -le "$OMAX" ]; do
   maxn=$(( (1 << om) - 1 ))
   first=$NMIN
   last=$NMAX
   [ "$last" -le "$maxn" ] || last=$maxn
-  [ "$first" -le "$last" ] || continue
-  for on in $(seq "$first" "$NSTEP" "$last"); do
+  on=$first
+  while [ "$on" -le "$last" ]; do
     [ "$runs" -lt "$MAX_RUNS" ] || { partial=1; break 2; }
     kmax=$KMAX
     [ "$kmax" -gt 0 ] || kmax=$((on - 1))
@@ -126,9 +127,13 @@ for om in $(seq "$OMIN" "$OMAX"); do
         echo "Search program failed (status $status) at outer m=$om n=$on" >&2
         exit "$status"
       fi
+      partial=1
+      echo "WARNING: the C search hit an internal safety/result limit at m=$om n=$on." >&2
     fi
     awk -F, '$1 ~ /^[0-9]+$/ {print}' "$TMP.one" >> "$TMP.raw"
+    on=$((on + NSTEP))
   done
+  om=$((om + 1))
 done
 
 {
