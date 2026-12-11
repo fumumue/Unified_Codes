@@ -406,7 +406,7 @@ make concat_dfr test-concat-dfr
 
 従来の一般探索で列挙する (n,k,d) は抽象的な候補です。各パラメータを持つ符号の存在や、RS/BCH/Goppa/AG等の符号族での実現可能性は別途検証が必要です。
 
-符号族を指定する family-aware 探索は `concat_family_search` で行います。Binary Goppa / Binary Alternant 内符号と、RS / Hermite / Miura C_ab / BBGS / Suzuki の one-point AG 外符号の組み合わせに対応し、拡大次数・内符号次元・外符号次元などを固定して残りを探索できます。詳細な数式・制約・実行例は [README_CONCAT_DFR_ja.md](README_CONCAT_DFR_ja.md) を参照してください。任意の符号族の全組み合わせに対応したものではなく、表に示したアダプター方式です。
+符号族を指定する family-aware 探索は `concat_family_search` で行います。Binary Goppa / Binary Alternant / Reed--Muller 内符号と、RS / Hermite / Miura C_ab / BBGS / Suzuki の one-point AG 外符号の組み合わせに対応し、拡大次数・内符号次元・外符号次元などを固定して残りを探索できます。RM 内符号は `--inner-family rm --rm-m M --rm-r R` で指定します。詳細な数式・制約・実行例は [README_CONCAT_DFR_ja.md](README_CONCAT_DFR_ja.md) を参照してください。任意の符号族の全組み合わせに対応したものではなく、表に示したアダプター方式です。
 
 内符号復号器のブロック誤り・消失確率が既知なら、BSCモデルの代わりに `--p-error P --p-erasure P` を渡して外符号のパラメータ範囲を探索できます。
 
