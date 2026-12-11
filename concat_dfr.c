@@ -146,6 +146,7 @@ static double outer_log2(unsigned n, unsigned d, double lpe, double lps)
 
 typedef struct {
     unsigned in, id, on, ok, od;
+    unsigned im, it, om; /* family-specific parameters: inner GF degree, t, AG divisor degree */
     double logd;
 } Candidate;
 
@@ -163,6 +164,9 @@ static int cmp_candidate(const void *aa, const void *bb)
     if(a->logd > b->logd) return 1;
     if(a->in != b->in) return a->in < b->in ? -1 : 1;
     if(a->on != b->on) return a->on < b->on ? -1 : 1;
+    if(a->im != b->im) return a->im < b->im ? -1 : 1;
+    if(a->it != b->it) return a->it < b->it ? -1 : 1;
+    if(a->om != b->om) return a->om < b->om ? -1 : 1;
     return 0;
 }
 
@@ -184,6 +188,9 @@ static int add_candidate(unsigned in,unsigned id,unsigned on,unsigned ok,
     search_results[search_count].on=on;
     search_results[search_count].ok=ok;
     search_results[search_count].od=od;
+    search_results[search_count].im=0;
+    search_results[search_count].it=0;
+    search_results[search_count].om=0;
     search_results[search_count].logd=logd;
     ++search_count;
     return 1;
@@ -290,6 +297,127 @@ static int run_search_prob(unsigned omin,unsigned omax,unsigned okmin,unsigned o
                 (unsigned long)search_count,shown);
     if(stopped) puts("Search stopped at the safety limit; narrow the parameter ranges to complete the search.");
     free(search_results); search_results=NULL; search_count=search_cap=0;
+    return stopped ? 1 : 0;
+}
+
+/*
+ * Family-aware first adapter: binary alternant inner code over GF(2^m_i)
+ * concatenated with a one-point AG outer code.
+ *
+ * The inner alternant code has designed distance >= 2t+1 and binary
+ * dimension k_i >= n_i - 2*m_i*t.  We require this lower bound to be at
+ * least the outer symbol size m_o, so the concatenation is dimension-safe.
+ *
+ * For the AG outer code, the caller supplies n (rational evaluation points)
+ * and genus g from a curve construction already checked elsewhere.  The
+ * one-point FR-VOTE construction in unified_codes uses k=M+1-g and designed
+ * distance >= M-2g+2.  This routine does not independently prove that the
+ * supplied (field,n,g) comes from an existing curve.
+ *
+ * DFR is a conservative bound: inner errors beyond t are counted as block
+ * failures, then a strict outer BDD is applied to iid block outcomes.
+ */
+static int add_ag_candidate(unsigned in,unsigned im,unsigned it,
+                            unsigned on,unsigned ok,unsigned od,unsigned om,
+                            double logd,double target)
+{
+    Candidate *q;
+    if(logd > target) return 1;
+    if(search_count >= MAX_SEARCH_RESULTS) return 0;
+    if(search_count == search_cap) {
+        size_t nc=search_cap ? search_cap*2U : 256U;
+        if(nc > MAX_SEARCH_RESULTS) nc=MAX_SEARCH_RESULTS;
+        q=(Candidate *)realloc(search_results,nc*sizeof(*q));
+        if(!q) return 0;
+        search_results=q; search_cap=nc;
+    }
+    q=&search_results[search_count++];
+    q->in=in; q->id=2U*it+1U; q->on=on; q->ok=ok; q->od=od;
+    q->im=im; q->it=it; q->om=om; q->logd=logd;
+    return 1;
+}
+
+static int run_search_alternant_ag(unsigned imin,unsigned imax,
+                                   unsigned nmin,unsigned nmax,
+                                   unsigned tmin,unsigned tmax,
+                                   unsigned outer_m,unsigned outer_n,
+                                   unsigned genus,unsigned Mmin,unsigned Mmax,
+                                   double pc,double target,unsigned top)
+{
+    unsigned mi,ni,ti,M,shown;
+    int stopped=0;
+    unsigned long long kinner;
+    if(Mmin==0) Mmin=2U*genus+((genus==0)?1U:0U);
+    if(Mmax==0 || Mmax>=outer_n) Mmax=outer_n-1U;
+    if(imin<1 || imax>12 || imin>imax || nmin<2 || nmin>nmax ||
+       tmin<1 || tmin>tmax || outer_m<1 || outer_m>12 ||
+       outer_n<1 || outer_n>MAX_OUTER_N || Mmin>Mmax ||
+       Mmin>=outer_n || pc>0.5) {
+        fputs("Invalid alternant/AG search ranges. Require inner m=1..12, "
+              "outer m=1..12, and valid positive lengths/t.
+",stderr);
+        return 2;
+    }
+    for(mi=imin;mi<=imax && !stopped;++mi) {
+        unsigned field_max=(1U<<mi)-1U;
+        unsigned nlast=nmax<field_max?nmax:field_max;
+        for(ni=nmin;ni<=nlast && !stopped;++ni) {
+            for(ti=tmin;ti<=tmax && 2U*ti<ni && !stopped;++ti) {
+                kinner=(unsigned long long)ni-
+                       2ULL*(unsigned long long)mi*(unsigned long long)ti;
+                if(kinner < outer_m) continue;
+                {
+                    double li=binom_tail_log2(ni,ti,pc);
+                    for(M=Mmin;M<=Mmax;++M) {
+                        unsigned ok=M+1U-genus;
+                        unsigned od=M-2U*genus+2U;
+                        double ld;
+                        if(ok==0 || od==0 || od>outer_n-ok+1U) continue;
+                        if(search_tests>=MAX_SEARCH_TESTS ||
+                           (unsigned long)outer_n*(unsigned long)od >
+                           MAX_SEARCH_CELLS-search_cells) {
+                            stopped=1; break;
+                        }
+                        ++search_tests;
+                        search_cells+=(unsigned long)outer_n*(unsigned long)od;
+                        ld=outer_log2(outer_n,od,li,-HUGE_VAL);
+                        if(isnan(ld) ||
+                           !add_ag_candidate(ni,mi,ti,outer_n,ok,od,M,
+                                             ld,target)) {
+                            stopped=1; break;
+                        }
+                    }
+                }
+            }
+            if(ni==UINT_MAX) break;
+        }
+    }
+    if(search_count>1)
+        qsort(search_results,search_count,sizeof(*search_results),cmp_candidate);
+    puts("Search model: binary alternant inner BDD + one-point AG outer strict BDD.");
+    printf("Outer AG input: GF(2^%u), n=%u evaluation points, genus g=%u; "
+           "M range=%u..%u\n",outer_m,outer_n,genus,Mmin,Mmax);
+    printf("Channel: BSC p=%.12g; target log2(DFR upper bound) <= %.12g\n",
+           pc,target);
+    printf("Tested=%lu; DP cells=%lu\n",search_tests,search_cells);
+    puts("Inner dimension check: k_inner >= n_inner - 2*m_inner*t >= m_outer.");
+    puts("AG parameters: k_outer=M+1-g; designed d_outer >= M-2g+2.");
+    puts("NOTE: (n,g) must come from a verified curve/point count; this search does not construct or certify the curve.");
+    puts("NOTE: DFR is a conservative bound, not the measured failure rate of the actual decoder.");
+    puts("rank  inner alternant(m,n,t)  outer AG(n,k,>=d; M)  log2(DFR upper)");
+    shown=0;
+    for(size_t j=0;j<search_count && shown<top;++j) {
+        Candidate *c=&search_results[j];
+        printf("%4u  (%u,%u,%u)                 (%u,%u,>=%u; %u)   %.12g\n",
+               shown+1U,c->im,c->in,c->it,c->on,c->ok,c->od,c->om,c->logd);
+        ++shown;
+    }
+    if(search_count==0) puts("No candidates met the target within the requested ranges.");
+    else printf("Candidates meeting target: %lu (displayed %u)\n",
+                (unsigned long)search_count,shown);
+    if(stopped) puts("Search stopped at a safety/result limit; narrow the ranges to obtain a complete list.");
+    free(search_results); search_results=NULL; search_count=search_cap=0;
+    search_tests=search_cells=0;
     return stopped ? 1 : 0;
 }
 
