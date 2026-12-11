@@ -11522,23 +11522,23 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
                                 int trials, int nerr, int verbose,
                                 int showv, int burst, int interleave) {
   int spec_m = 0;
-  if (!inner_spec || sscanf(inner_spec, "goppa:%d", &spec_m) != 1) {
-    fprintf(stderr, "ERROR: AG concatenation requires --concat-inner goppa:m:t[:n].\n");
+  if (!inner_spec || sscanf(inner_spec, "%*[^:]:%d", &spec_m) != 1) {
+    fprintf(stderr, "ERROR: --concat-inner needs a field-based binary code spec, e.g. goppa:m:t[:n] or alt:m:n:t.\n");
     return 2;
   }
   if (spec_m != outer_m || outer_m != FM) {
-    fprintf(stderr, "ERROR: inner Goppa and outer AG must use the same GF(2^m): inner=%d outer=%d active=%d.\n",
+    fprintf(stderr, "ERROR: inner alternant-family and outer AG must use the same GF(2^m): inner=%d outer=%d active=%d.\n",
             spec_m, outer_m, FM);
     return 2;
   }
   BinCode *In = bc_parse(inner_spec, poly);
-  if (In->kind != BC_GOPPA || !In->alt || !In->info) {
-    fprintf(stderr, "ERROR: inner code must be a binary Goppa code with an information-bit map.\n");
+  if ((In->kind != BC_GOPPA && In->kind != BC_ALT) || !In->alt || !In->info) {
+    fprintf(stderr, "ERROR: inner code must be a binary alternant-family code with an information-bit map.\n");
     bc_free(In);
     return 2;
   }
   if (In->k != outer_m) {
-    fprintf(stderr, "ERROR: inner binary Goppa dimension must equal m exactly: k=%d, m=%d.\n",
+    fprintf(stderr, "ERROR: inner binary code dimension must equal m exactly for FR-VOTE: k=%d, m=%d.\n",
             In->k, outer_m);
     bc_free(In);
     return 2;
@@ -11899,17 +11899,17 @@ static int ag_concat_run(const fe *Gen, const fe *VG, int npts, int kcode,
                          unsigned poly, int trials, int nerr, int verbose,
                          int showv, int burst, int interleave) {
   int spec_m = 0;
-  if (!inner_spec || sscanf(inner_spec, "goppa:%d", &spec_m) != 1) {
-    fprintf(stderr, "ERROR: AG concatenation requires --concat-inner goppa:m:t[:n].\n");
+  if (!inner_spec || sscanf(inner_spec, "%*[^:]:%d", &spec_m) != 1) {
+    fprintf(stderr, "ERROR: --concat-inner needs a field-based binary code spec, e.g. goppa:m:t[:n] or alt:m:n:t.\n");
     return 2;
   }
   if (spec_m != outer_m) {
-    fprintf(stderr, "ERROR: inner Goppa field degree m=%d does not match AG outer field degree m=%d.\n", spec_m, outer_m);
+    fprintf(stderr, "ERROR: inner alternant-family field degree m=%d does not match AG outer field degree m=%d.\n", spec_m, outer_m);
     return 2;
   }
   BinCode *In = bc_parse(inner_spec, poly);
-  if (In->kind != BC_GOPPA) {
-    fprintf(stderr, "ERROR: AG concatenation currently requires a binary Goppa inner code (goppa:m:t[:n]).\n");
+  if ((In->kind != BC_GOPPA && In->kind != BC_ALT) || !In->alt) {
+    fprintf(stderr, "ERROR: AG concatenation requires a binary alternant-family inner code (goppa, alt, BCH, Srivastava or GS).\n");
     bc_free(In);
     return 2;
   }
