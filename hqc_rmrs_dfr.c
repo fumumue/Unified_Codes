@@ -305,17 +305,17 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    puts("\\nTop candidates (sorted by concatenated length; same Model-1 bound):");
+    puts("\nTop candidates (sorted by concatenated length; same Model-1 bound):");
     puts("rank,inner,rm_r,inner_n,inner_k,inner_d,outer,outer_n,outer_k,outer_d,total_bits,message_bits,rate,log2_inner_dfr,log2_concat_dfr,ram_bytes,relative_ops");
     for (pos=0U; pos<count; ++pos) {
         const Candidate *c=&best[pos];
-        printf("%u,RM(1,7)-repeated,%u,%u,8,%u,shortened-RS-GF256,%u,%u,%u,%u,%u,%.9g,%.9f,%.9f,%lu,%lu\\n",
+        printf("%u,RM(1,7)-repeated,%u,%u,8,%u,shortened-RS-GF256,%u,%u,%u,%u,%u,%.9g,%.9f,%.9f,%lu,%lu\n",
                pos+1U,c->r,128U*c->r,64U*c->r,c->n1,k1,c->n1-k1+1U,
                c->n1*128U*c->r,security,
                (double)security/(double)(c->n1*128U*c->r),
                c->logpi,c->logdfr,c->ram,c->ops);
     }
-    printf("\\nDisplayed %u candidate(s); requested %u.\\n",count,top);
+    printf("\nDisplayed %u candidate(s); requested %u.\n",count,top);
     puts("Caution: Model 1 assumes independent coordinates after replacing the exact error distribution by BSC(p*). The official v5.1 headline DFR values use the refined correlated Model 2. This tool does not certify cryptographic security or actual X68000 runtime/memory fit.");
     return 0;
 }
