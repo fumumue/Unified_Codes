@@ -142,7 +142,7 @@ static void usage(const char *p)
 int main(int argc,char **argv)
 {
     double p=0.001,rmin=0.40,rmax=0.50;
-    unsigned target=128,top=20,ni_count=0,i,j,count=0;
+    unsigned target=128,top=20,ni_count=0,i,count=0;
     const char *ifam="all",*ofam="all";
     Inner ins[MAX_INNERS];
     Candidate best[MAX_KEEP];
@@ -177,7 +177,8 @@ if(!strcmp(argv[a],"--channel-p")&&a+1<argc) {
         unsigned n=1U<<i,t;
         if(!strcmp(ifam,"all")||!strcmp(ifam,"goppa"))
             for(t=1;t<=20&&i*t<n;++t)
-                add_inner(ins,&ni_count,"Goppa",n,n-i*t,2U*t+1U,i,t,p);
+                add_inner(ins,&ni_count,"Goppa",n-(t==1U?1U:0U),
+                   n-(t==1U?1U:0U)-i*t,2U*t+1U,i,t,p);
         if(!strcmp(ifam,"all")||!strcmp(ifam,"alternant"))
             for(t=1;t<=24&&i*t<n;++t)
                 add_inner(ins,&ni_count,"Alternant",n,n-i*t,t+1U,i,t,p);
@@ -206,21 +207,21 @@ if(!strcmp(argv[a],"--channel-p")&&a+1<argc) {
         const Inner *in=&ins[i];
         unsigned s;
         double *outer_tails;
-        if(in->log_fail>-(double)target) continue;
         /* RS over GF(2^s), s=2..8, shortened length <= 2^s-1. */
         if(!strcmp(ofam,"all")||!strcmp(ofam,"rs")) for(s=2;s<=8;++s) {
             unsigned no,ko,maxn=(1U<<s)-1U;
             if(in->k<s) continue;
             for(no=2;no<=maxn;++no) {
+                double rate=(double)in->k*(double)s/((double)in->n*(double)no);
+                if(rate<rmin||rate>rmax) continue;
                 outer_tails=(double *)malloc(((size_t)no+1U)*sizeof(double));
                 if(!outer_tails) { fputs("Out of memory in RS search.\\n",stderr); return 1; }
                 binom_tails(no,in->log_fail,outer_tails);
                 for(ko=1;ko<no;++ko) {
                 unsigned d=no-ko+1U,t=(d-1U)/2U;
                 double ld=outer_tails[t];
-                double rate=(double)in->k*(double)s/((double)in->n*(double)no);
                 Candidate c;
-                if(rate<rmin||rate>rmax||ld>-(double)target) continue;
+                if(ld>-(double)target) continue;
                 memset(&c,0,sizeof(c));
                 snprintf(c.inner,sizeof(c.inner),"%s",in->family);
                 strcpy(c.outer,"RS");
@@ -237,16 +238,16 @@ if(!strcmp(argv[a],"--channel-p")&&a+1<argc) {
             for(q=2;q<=8;q*=2) {
                 unsigned no=q*q*q,g=q*(q-1U)/2U,symbits=2U*(unsigned)(q==2?1:q==4?2:3);
                 unsigned deg;
-                if(in->k<symbits) continue;
+                double rate=(double)in->k*(double)symbits/((double)in->n*(double)no);
+                if(in->k<symbits||rate<rmin||rate>rmax) continue;
                 outer_tails=(double *)malloc(((size_t)no+1U)*sizeof(double));
                 if(!outer_tails) { fputs("Out of memory in Hermitian search.\\n",stderr); return 1; }
                 binom_tails(no,in->log_fail,outer_tails);
                 for(deg=2U*g-1U;deg<no;++deg) {
                     unsigned ko=deg+1U-g,d=no-deg,t=(d-1U)/2U;
                     double ld=outer_tails[t];
-                    double rate=(double)in->k*(double)symbits/((double)in->n*(double)no);
                     Candidate c;
-                    if(ko==0||rate<rmin||rate>rmax||ld>-(double)target) continue;
+                    if(ko==0||ld>-(double)target) continue;
                     memset(&c,0,sizeof(c));
                     snprintf(c.inner,sizeof(c.inner),"%s",in->family);
                     strcpy(c.outer,"Hermitian-AG");
