@@ -30,3 +30,4 @@ jobs:
         run: make test-ag-concat-alternant
 
 # Re-run family DFR checks after arithmetic and parameter validation updates.
+# The test script uses xtrace to make assertion failures diagnosable.
