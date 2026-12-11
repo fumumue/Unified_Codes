@@ -47,7 +47,7 @@
 
 **--search** を指定すると、内符号・外符号のパラメータ範囲を列挙し、指定した目標DFR以下になる候補を探します。現在の探索モデルは、BSC、内符号の保証訂正半径による厳密BDD上界、外符号の厳密BDDです。
 
-\`\`\`sh
+```sh
 ./concat_dfr --search --target-dfr 2^-128 --channel-p 0.01 \
   --inner-n-min 63 --inner-n-max 127 \
   --inner-d-min 7 --inner-d-max 15 \
@@ -55,7 +55,7 @@
   --outer-k-min 20 --outer-k-max 60 \
   --outer-d-min 9 --outer-d-max 41 \
   --top 20
-\`\`\`
+```
 
 **--target-dfr** は **2^-128** のような2のべき乗表記、または **1e-30** のような通常の確率表記を受け付けます。出力はDFR上界が小さい順です。
 
