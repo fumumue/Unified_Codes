@@ -242,6 +242,57 @@ static int run_search(unsigned imin,unsigned imax,unsigned idmin,unsigned idmax,
     return stopped ? 1 : 0;
 }
 
+
+static int run_search_prob(unsigned omin,unsigned omax,unsigned okmin,unsigned okmax,
+                           unsigned odmin,unsigned odmax,double pe,double ps,
+                           double target,unsigned top)
+{
+    unsigned on,ok,od,shown;
+    double lpe=pe==0.0?-HUGE_VAL:log(pe)/LN2;
+    double lps=ps==0.0?-HUGE_VAL:log(ps)/LN2;
+    int stopped=0;
+    for(on=omin;on<=omax && !stopped;++on) {
+        for(ok=okmin;ok<=okmax && ok<=on && !stopped;++ok) {
+            unsigned maxd=on-ok+1U;
+            unsigned last=odmax<maxd?odmax:maxd;
+            for(od=odmin;od<=last;++od) {
+                double ld;
+                if(search_tests >= MAX_SEARCH_TESTS ||
+                   (unsigned long)on*(unsigned long)od >
+                   MAX_SEARCH_CELLS-search_cells) { stopped=1; break; }
+                ++search_tests;
+                search_cells += (unsigned long)on*(unsigned long)od;
+                ld=outer_log2(on,od,lpe,lps);
+                if(isnan(ld) || !add_candidate(0,0,on,ok,od,ld,target)) {
+                    stopped=1; break;
+                }
+            }
+        }
+        if(on==UINT_MAX) break;
+    }
+    if(search_count>1)
+        qsort(search_results,search_count,sizeof(*search_results),cmp_candidate);
+    printf("Search model: supplied iid inner error/erasure probabilities + outer strict BDD.\n");
+    printf("Inner p_error=%.12g, p_erasure=%.12g\n",pe,ps);
+    printf("Target: log2(DFR) <= %.12g; tested=%lu; DP cells=%lu\n",
+           target,search_tests,search_cells);
+    puts("NOTE: outer (n,k,d) tuples are abstract candidates; code existence is not verified.");
+    puts("rank  inner model       outer(n,k,d)  log2(DFR)");
+    shown=0;
+    for(size_t j=0;j<search_count && shown<top;++j) {
+        Candidate *c=&search_results[j];
+        printf("%4u  given p_e,p_s     (%u,%u,%u)   %.12g\n",
+               shown+1U,c->on,c->ok,c->od,c->logd);
+        ++shown;
+    }
+    if(search_count==0) puts("No candidates met the target within the requested ranges.");
+    else printf("Candidates meeting target: %lu (displayed %u)\n",
+                (unsigned long)search_count,shown);
+    if(stopped) puts("Search stopped at the safety limit; narrow the parameter ranges to complete the search.");
+    free(search_results); search_results=NULL; search_count=search_cap=0;
+    return stopped ? 1 : 0;
+}
+
 static int parse_target_log2(const char *s,double *v)
 {
     char *e;
@@ -269,8 +320,9 @@ static void usage(const char *p)
          "\n      All patterns beyond the guaranteed radius count as failures."
          "\n  --inner-n N --inner-weight-file FILE --channel-p P"
          "\n      Binary linear-code weight enumerator; ML pairwise union bound."
-         "\n\nParameter search (BSC + inner BDD upper bound):"
-         "\n  --search --target-dfr P --channel-p P"
+         "\n\nParameter search:"
+         "\n  BSC mode: --search --target-dfr P --channel-p P"
+         "\n  Probability mode: --search --target-dfr P --p-error P [--p-erasure P]"
          "\n  --inner-n-min N --inner-n-max N --inner-d-min D --inner-d-max D"
          "\n  --outer-n-min N --outer-n-max N --outer-k-min K --outer-k-max K"
          "\n  --outer-d-min D --outer-d-max D [--top N]"
@@ -327,15 +379,25 @@ int main(int argc,char **argv)
 #undef POPT
     }
     if(search) {
-        if(!htarget||!hpc||!imin||!imax||!idmin||!idmax||!omin||!omax||
-           !okmin||!okmax||!odmin||!odmax||top==0||pc>0.5||
-           imin>imax||idmin>idmax||omin>omax||okmin>okmax||odmin>odmax||
-           imax>MAX_INNER_N||omax>MAX_OUTER_N||okmax>omax||
-           odmax>omax||idmax>imax) {
-            fputs("Search requires valid complete parameter ranges, --channel-p <= 0.5, --target-dfr, and --top >= 1.\n",stderr); usage(argv[0]); return 2;
+        int bsc_search=hpc&&imin&&imax&&idmin&&idmax&&
+                       !hpe&&!hps&&!weight_file;
+        int prob_search=hpe&&!hpc&&!imin&&!imax&&!idmin&&!idmax&&
+                        !weight_file&&pe+ps<=1.0;
+        if(!htarget||!omin||!omax||!okmin||!okmax||!odmin||!odmax||
+           top==0||omin>omax||okmin>okmax||odmin>odmax||
+           omax>MAX_OUTER_N||okmax>omax||odmax>omax||
+           (hps&&!hpe)||(!bsc_search&&!prob_search)) {
+            fputs("Search needs outer ranges, --target-dfr, --top >= 1, and either BSC/inner ranges or --p-error [--p-erasure].\n",stderr); usage(argv[0]); return 2;
         }
-        return run_search(imin,imax,idmin,idmax,omin,omax,okmin,okmax,
-                          odmin,odmax,pc,target,top);
+        if(bsc_search) {
+            if(pc>0.5||imin>imax||idmin>idmax||imax>MAX_INNER_N||idmax>imax) {
+                fputs("Invalid BSC inner search ranges or channel probability.\n",stderr); return 2;
+            }
+            return run_search(imin,imax,idmin,idmax,omin,omax,okmin,okmax,
+                              odmin,odmax,pc,target,top);
+        }
+        return run_search_prob(omin,omax,okmin,okmax,odmin,odmax,
+                               pe,ps,target,top);
     }
     if(!hon||!hok||!hod||on==0||on>MAX_OUTER_N||ok==0||ok>on||
        od==0||od>on||od>on-ok+1U||on>MAX_DP_CELLS/od) {
