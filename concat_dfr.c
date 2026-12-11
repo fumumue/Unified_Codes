@@ -504,7 +504,7 @@ int main(int argc,char **argv)
         else if(!strcmp(argv[i],"--inner-family")&&i+1<argc) inner_family=argv[++i];
         else if(!strcmp(argv[i],"--outer-family")&&i+1<argc) outer_family=argv[++i];
         else if(!strcmp(argv[i],"--outer-ag-curve")&&i+1<argc) ag_curve=argv[++i];
-        else if(!strcmp(argv[i],"--target-dfr")&&i+1<argc) { htarget=parse_target_log2(argv[++i],&target); if(!htarget)return 2; }
+        else if((!strcmp(argv[i],"--target-dfr") || !strcmp(argv[i],"--target-log2"))&&i+1<argc) { htarget=parse_target_log2(argv[++i],&target); if(!htarget)return 2; }
 #define SOPT(name,var) else if(!strcmp(argv[i],name)&&i+1<argc){if(!pu(argv[++i],&var))return 2;}
         SOPT("--inner-n-min",imin)
         SOPT("--inner-m-min",immin)
