@@ -298,3 +298,72 @@ BBGSでは q、有限体次数、評価点数 n、種数 g を入力します。
 ```
 
 この初版で符号族を直接指定できる組み合わせは Binary Goppa内符号 × Hermite/Miura/BBGS外符号です。Alternant内符号との組み合わせやAG内符号、AG同士などの全組み合わせ探索は、まだ実装対象として残っています。
+
+
+## 符号族を選択する連接DFR探索（拡張）
+
+concat_family_search は、内符号と外符号のファミリーを選択して、固定した条件以外を自動探索します。現在の対応範囲は次の組み合わせです。
+
+| 内符号 | 外符号 | 対応 |
+|---|---|---|
+| Binary Goppa | one-point AG（Hermite / Miura C_ab / BBGS / Suzuki） | 対応 |
+| Binary Goppa | RS | 対応 |
+| Binary Alternant | one-point AG（同上） | 対応 |
+| Binary Alternant | RS | 対応 |
+| その他の符号族 | 任意 | 未対応。個別アダプターの追加が必要 |
+
+### 内符号の条件を固定する
+
+--goppa-m M で拡大次数を固定できます。--goppa-k K は内符号として使用する二元次元を指定します。プログラムは次元下界を満たす候補だけを残し、必要ならその次元まで短縮する設計として扱います。符号の実際の次元を生成・ランク計算して確認する機能ではありません。
+
+```sh
+./concat_family_search --curve rs --outer-m 8 --outer-n 255 \
+  --outer-k-min 80 --outer-k-max 180 \
+  --channel-p 0.01 --target-log2 -128 \
+  --goppa-m 8 --goppa-k 80 \
+  --goppa-n-min 128 --goppa-n-max 255 \
+  --goppa-t-min 2 --goppa-t-max 8 --top 50
+```
+
+--goppa-m-min/max を使えば拡大次数自体も探索できます。--goppa-k を省略すると、理論下界 n-mt を選択次元として使います。
+
+### RS外符号
+
+RS外符号では有限体を GF(2^m) とし、--outer-m、--outer-n を指定します。通常のRSの長さ条件として n <= 2^m-1 を検査します。--outer-k で次元を固定するか、--outer-k-min/max で次元を探索します。距離は d=n-k+1 です。
+
+```sh
+./concat_family_search --curve rs \
+  --outer-m 8 --outer-n 255 --outer-k-min 160 --outer-k-max 220 \
+  --channel-p 0.01 --target-log2 -128 \
+  --goppa-m 8 --goppa-k 80 \
+  --goppa-n-min 128 --goppa-n-max 255 \
+  --goppa-t-min 2 --goppa-t-max 8 --top 50
+```
+
+### Suzuki曲線
+
+Suzuki曲線は q=2^(2s+1)、q0=2^s とし、GF(q) 上の曲線 y^q+y=x^q0(x^q+x) を使います。種数は g=q0(q-1)、有理点数は q^2+1 です。一点評価符号では無限遠点を除いた n=q^2 点を評価点に使います。
+
+```sh
+./concat_family_search --curve suzuki --q 8 \
+  --channel-p 0.01 --target-log2 -128 \
+  --goppa-m 7 --goppa-k 8 \
+  --goppa-n-min 15 --goppa-n-max 40 \
+  --goppa-t-min 1 --goppa-t-max 3 \
+  --outer-M-min 28 --outer-M-max 50 --top 50
+```
+
+q=8 では q0=2、g=14、評価点数 n=64、外符号の体は GF(8) です。現在の実装上限は q^2 <= 65535 です。
+
+### Alternant内符号
+
+--inner-family alternant を指定します。設計下界として k >= n-mt、d >= t+1 を使用し、内符号の保証半径は floor(t/2) としてBSC尾確率を評価します。Binary Goppaでは k >= n-mt、d >= 2t+1、保証半径 t を使用します。
+
+### 計算上の注意
+
+- 連接には内符号の使用次元が外符号のシンボル幅 m_outer 以上であることが必要です。
+- Goppaの --goppa-k K は、次元下界が K 以上の候補を選び、K 次元へ短縮する前提です。実際の生成行列・符号語・有限体演算は構成しません。
+- RS外符号は d=n-k+1、AG外符号は k>=M+1-g、d>=n-M の設計下界を使います。
+- HermiteとSuzukiは標準公式から体次数・評価点数・種数を計算します。MiuraとBBGSは入力データを使い、曲線の存在・非特異性・有理点数を独立には証明しません。
+- DFRは独立ブロックBSCとstrict BDDに基づく保守的な上界です。復号器の実測DFRではありません。
+- この段階で任意の符号族を自由に組み合わせられるわけではありません。表に示した4通りを実装済みとし、他の符号族は個別の理論アダプターが必要です。
