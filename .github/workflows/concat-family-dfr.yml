@@ -1,0 +1,20 @@
+name: Concatenated-code family DFR regression
+
+on:
+  push:
+    branches:
+      - feature/generalize-concat-dfr
+  pull_request:
+    branches:
+      - feature/dfr-reverse-design
+      - main
+
+jobs:
+  family-dfr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build family-aware DFR search
+        run: make concat_family_search
+      - name: Run regression tests
+        run: make test-family-dfr
