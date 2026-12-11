@@ -404,9 +404,13 @@ make concat_dfr test-concat-dfr
   --outer-d-min 9 --outer-d-max 41 --top 20
 ```
 
-探索で列挙する (n,k,d) は抽象的な候補です。各パラメータを持つ符号の存在や、RS/BCH/Goppa/AG等の符号族での実現可能性は別途検証が必要です。
+従来の一般探索で列挙する (n,k,d) は抽象的な候補です。各パラメータを持つ符号の存在や、RS/BCH/Goppa/AG等の符号族での実現可能性は別途検証が必要です。
+
+符号族を指定する探索の第1段階として、Alternant 系内符号 × one-point AG 外符号を追加しました。曲線から確認した評価点数 n と種数 g を渡すと、Alternant の (m,n,t) と AG の M を指定範囲で列挙します。詳細と実行例は [README_CONCAT_DFR_ja.md](README_CONCAT_DFR_ja.md) を参照してください。現段階ではこの組み合わせが実装済みで、他の内外符号族のアダプターは今後追加します。
 
 内符号復号器のブロック誤り・消失確率が既知なら、BSCモデルの代わりに `--p-error P --p-erasure P` を渡して外符号のパラメータ範囲を探索できます。
+
+AG 連接で Alternant 内符号を使う回帰テストは `make test-ag-concat-alternant` で実行できます。
 
 ## HQC-RMRS の理論 DFR とパラメータ探索
 
