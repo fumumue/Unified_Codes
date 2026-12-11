@@ -112,7 +112,7 @@ static void usage(const char *p) {
     puts("  Hermite: --q Q (GF(q^2), n=q^3, g=q(q-1)/2)");
     puts("  Suzuki: --q Q=2^(2s+1), s>=1 (GF(q), n=q^2, g=q0(q-1), q0=2^s)");
     puts("  Miura: --a A --b B --outer-m M --outer-n N; BBGS: --q Q --outer-m M --outer-n N --outer-g G");
-    puts("  RS: --outer-m M --outer-n N; --outer-k-min/max K (or --outer-k K)");
+    puts("  RS: --outer-m M --outer-n N (<=2^M-1); --outer-k-min/max K (or --outer-k K)");
     puts("  AG: --outer-M-min/max M; all modes accept --top N");
     puts("Target may be a negative log2 value, e.g. -128, or 2^-128.");
     puts("Output is CSV. No finite-field curve or code is constructed.");
@@ -161,7 +161,7 @@ int main(int argc,char **argv) {
     }
     if(strcmp(inner_family,"goppa") && strcmp(inner_family,"alternant")) { fputs("Inner family must be goppa or alternant.\n",stderr); return 2; }
     if(!strcmp(curve,"rs")) {
-        if(!mo || !no || mo>16 || no>(1U<<mo)) { fputs("RS requires --outer-m (1..16), --outer-n <= 2^m.\n",stderr); return 2; }
+        if(!mo || !no || mo>16 || no>((1U<<mo)-1U)) { fputs("RS requires --outer-m (1..16), --outer-n <= 2^m-1.\n",stderr); return 2; }
         g=0;
         if(Mmin==0) Mmin=1;
         if(Mmax==0 || Mmax>=no) Mmax=no-1U;
@@ -181,7 +181,7 @@ int main(int argc,char **argv) {
         }
     } else if(!strcmp(curve,"suzuki")) {
         unsigned e=0, q0;
-        if(!q || !is_pow2(q)) { fputs("Suzuki requires --q=2^(2s+1), s>=1.\n",stderr); return 2; }
+        if(!q || q>255U || !is_pow2(q)) { fputs("Suzuki requires --q=2^(2s+1), s>=1 and q^2 <= 65535.\n",stderr); return 2; }
         { unsigned z=q; while(z>1U){z>>=1;++e;} }
         if(e<3U || !(e&1U)) { fputs("Suzuki q exponent must be odd and >=3 (q=8,32,128,...).\n",stderr); return 2; }
         q0=1U<<((e-1U)/2U);
@@ -211,7 +211,7 @@ int main(int argc,char **argv) {
         unsigned maxfield=(1U<<mi);
         unsigned ni_last=nmax<maxfield?nmax:maxfield;
         for(unsigned ni=nmin;ni<=ni_last&&!stopped;++ni) {
-            for(unsigned ti=tmin;ti<=tmax&&ti<=(ni-1U)/2U&&!stopped;++ti) {
+            for(unsigned ti=tmin;ti<=tmax&&ti<=(strcmp(inner_family,"goppa")==0?(ni-1U)/2U:ni-1U)&&!stopped;++ti) {
                 unsigned long long mt=(unsigned long long)mi*ti;
                 unsigned long long ki;
                 unsigned di, radius, selected_k;
