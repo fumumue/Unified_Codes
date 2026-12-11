@@ -17,6 +17,26 @@ OUT=$("$BIN" --curve miura --a 2 --b 3 --outer-m 3 --outer-n 10 \
 printf '%s\n' "$OUT" | grep -q 'curve=miura'
 printf '%s\n' "$OUT" | grep -q 'Miura C_ab: a=2,b=3'
 
+# Miura point-count bound: GF(256), genus 3 has at most 352 affine points.
+if "$BIN" --curve miura --a 3 --b 4 --outer-m 8 --outer-n 4096 \
+  --channel-p 0.01 --target-log2 -128 --goppa-m 8 \
+  --goppa-n-min 16 --goppa-n-max 16 --goppa-t-min 1 --goppa-t-max 1 \
+  --outer-M-min 250 --outer-M-max 251 >/dev/null 2>miura_bound_test.err; then
+    echo "FAIL: impossible Miura point count was accepted" >&2
+    rm -f miura_bound_test.err
+    exit 1
+fi
+grep -Fq 'exceeds the Serre upper bound 352' miura_bound_test.err
+rm -f miura_bound_test.err
+
+# A point-count-feasible Miura profile is accepted (existence still needs a concrete curve).
+OUT=$("$BIN" --curve miura --a 3 --b 4 --outer-m 8 --outer-n 352 \
+  --channel-p 0.01 --target-log2-min -132 --target-log2-max -128 \
+  --rate-min 0.30 --rate-max 0.40 --goppa-m 8 \
+  --goppa-n-min 16 --goppa-n-max 16 --goppa-t-min 1 --goppa-t-max 1 \
+  --outer-M-min 250 --outer-M-max 251)
+printf '%s\n' "$OUT" | grep -q 'goppa,8,16,1,8,8,8,>=3,AG,miura,8,352,3,251,249,>=101'
+
 # BBGS profile.
 OUT=$("$BIN" --curve bbgs --q 4 --outer-m 6 --outer-n 20 --outer-g 2 \
   --channel-p 0.01 --target-log2 -1 --goppa-m 6 \
