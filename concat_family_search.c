@@ -194,8 +194,8 @@ int main(int argc,char **argv) {
         Result *r=&results[i];
         printf("%d,binary-goppa,%u,%u,%u,%u,>=%u,%s,%u,%u,%u,%u,%u,>=%u,%u,%u,%.12g,%.12g\n",
           i+1,r->mi,r->ni,r->t,r->ki,2U*r->t+1U,curve,r->mo,r->no,g,r->M,r->ko,r->d,
-          r->ni*r->no,r->ki*r->ko,r->logdfr,
-          (double)(r->ki*r->ko)/(double)(r->ni*r->no));
+          r->ni*r->no,r->mo*r->ko,(2U*r->t+1U)*r->d,r->logdfr,
+          (double)(r->mo*r->ko)/(double)(r->ni*r->no));
     }
     fprintf(stderr,"tested=%lu candidates_meeting_target=%u displayed=%u\n",tests,nresults,nresults<top?nresults:top);
     if(stopped) fputs("Search stopped at safety/result limit; narrow the parameter ranges.\n",stderr);
