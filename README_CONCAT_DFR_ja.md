@@ -43,6 +43,22 @@
 
 このモードは、各非零符号語とのペアワイズ誤り事象を合計するML復号の和集合上界を使います。二元線形符号とBSCを対象とし、チャネル反転確率は0.5以下に制限します。これは一般に厳密なML DFRではなく上界です。
 
+## 符号族を指定した探索：Alternant 内符号 + AG 外符号
+
+現段階の family-aware 探索は、Unified_Codes の Alternant 系内符号と one-point AG 外符号の組み合わせを対象にします。
+
+```sh
+./concat_dfr --search --inner-family alternant --outer-family ag --target-dfr 2^-128 --channel-p 0.01 --inner-m-min 9 --inner-m-max 9 --inner-n-min 100 --inner-n-max 255 --inner-t-min 2 --inner-t-max 12 --outer-ag-curve bbgs-a1-b2-q8 --outer-ag-m 9 --outer-ag-n 32705 --outer-ag-g 2037 --outer-ag-M-min 4074 --outer-ag-M-max 4074
+```
+
+- 内符号は alt:m:n:t に対応します。設計距離は d_i >= 2t+1、二元次元の安全な下界として k_i >= n-2mt を使い、外符号のシンボル幅 m_outer 以上である候補だけを残します。
+- 現在の Unified_Codes の AG 連接アダプターに合わせ、内外の有限体次数は同じ値に制限しています。
+- 外符号は one-point AG のパラメータ k_outer=M+1-g、設計距離 d_outer >= M-2g+2 を使います。既定では、実装側の one-point FR-VOTE が使う M >= 2g の範囲を探索します。
+- 内符号の BSC 失敗確率は P[Bin(n_i,p)>t] として上から評価し、その確率を使って外符号の strict BDD の DFR 上界を計算します。
+- 一致する候補は、指定範囲内で上限に達するまで全件表示します。必要なら --top N で表示数を制限できます。
+
+**重要：** --outer-ag-n と --outer-ag-g は、実際に構成した曲線から確認した評価点数と種数を入力してください。この探索器自体は曲線の存在・非特異性・有理点数を再検証しません。したがって、候補一覧は入力された AG 曲線データが正しいことを前提とします。また、出力は復号器の実測DFRではなく、設計距離と保証訂正半径に基づく保守的な上界です。
+
 ## 目標DFRからのパラメータ探索
 
 **--search** を指定すると、内符号・外符号のパラメータ範囲を列挙し、指定した目標DFR以下になる候補を探します。探索には2方式あります。BSCモードでは内符号の保証訂正半径から保守的な失敗上界を計算し、確率入力モードでは任意の内符号復号器について与えられたブロック誤り・消失確率を使います。どちらも外符号はstrict BDDとして評価します。
