@@ -62,7 +62,7 @@
 実際の AG 連接復号器側でも Alternant 系内符号を指定できます。たとえば：
 
 ```sh
-./unified_codes --family ag --curve cab --a 3 --b 4 --m 6 --M 12 --concat-inner alt:6:63:2 --errors 20
+./moffet --family ag --curve cab --a 3 --b 4 --m 6 --M 12 --concat-inner alt:6:63:2 --errors 20
 ```
 
 **重要：** --outer-ag-n と --outer-ag-g は、実際に構成した曲線から確認した評価点数と種数を入力してください。この探索器自体は曲線の存在・非特異性・有理点数を再検証しません。したがって、候補一覧は入力された AG 曲線データが正しいことを前提とします。また、出力は復号器の実測DFRではなく、設計距離と保証訂正半径に基づく保守的な上界です。
