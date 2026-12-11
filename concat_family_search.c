@@ -129,9 +129,10 @@ static unsigned gcd_u(unsigned a,unsigned b) { while(b){unsigned t=a%b;a=b;b=t;}
 
 static void usage(const char *p) {
     printf("Usage: %s --curve hermite|miura|bbgs|suzuki|rs --channel-p P [--target-log2 X | --target-log2-min L --target-log2-max U] [options]\n",p);
-    puts("Inner options: --inner-family goppa|alternant (default goppa)");
-    puts("  --goppa-m M (fixed) or --goppa-m-min M --goppa-m-max M");
-    puts("  --goppa-k K (requested dimension), --goppa-n-min/max N, --goppa-t-min/max T");
+    puts("Inner options: --inner-family goppa|alternant|rm (default goppa)");
+    puts("  Goppa/Alternant: --goppa-m M or --goppa-m-min/max M; --goppa-n-min/max N; --goppa-t-min/max T");
+    puts("  --goppa-k K (selected inner dimension; default outer symbol width)");
+    puts("  RM: --rm-m M --rm-r R (RM(R,M), length 2^M, dimension sum C(M,j), distance 2^(M-R))");
     puts("AG curve options:");
     puts("  Hermite: --q Q (GF(q^2), n=q^3, g=q(q-1)/2)");
     puts("  Suzuki: --q Q=2^(2s+1), s>=1 (GF(q), n=q^2, g=q0(q-1), q0=2^s)");
@@ -144,11 +145,11 @@ static void usage(const char *p) {
 }
 int main(int argc,char **argv) {
     const char *curve=NULL, *inner_family="goppa";
-    unsigned q=0,a=0,b=0,mo=0,no=0,g=0,goppa_k=0;
+    unsigned q=0,a=0,b=0,mo=0,no=0,g=0,goppa_k=0,rm_m=0,rm_r=0;
     unsigned mmin=8,mmax=8,nmin=64,nmax=255,tmin=1,tmax=8;
     unsigned Mmin=0,Mmax=0,top=100;
     double pc=-1.0,target=0.0;
-    int hpc=0,htarget=0,hmin=0,hmax=0,hm=0,hn=0,hg=0,ha=0,hb=0;
+    int hpc=0,htarget=0,hmin=0,hmax=0,hm=0,hn=0,hg=0,ha=0,hb=0,hrmm=0,hrmr=0;
     int i,stopped=0;
     for(i=1;i<argc;++i) {
 #define UOPT(S,V,F) if(!strcmp(argv[i],S)&&i+1<argc){F=pu(argv[++i],&V);if(!F)return 2;}
@@ -157,7 +158,9 @@ int main(int argc,char **argv) {
         else if(!strcmp(argv[i],"--inner-family")&&i+1<argc) inner_family=argv[++i];
         else if(!strcmp(argv[i],"--sort")&&i+1<argc) { const char *v=argv[++i]; if(!strcmp(v,"rate")) sort_by_rate=1; else if(!strcmp(v,"dfr")) sort_by_rate=0; else { fputs("--sort must be dfr or rate.\n",stderr); return 2; } }
         else if(!strcmp(argv[i],"--goppa-m")&&i+1<argc) { if(!pu(argv[++i],&mmin)) return 2; mmax=mmin; }
-        else if(!strcmp(argv[i],"--goppa-k")&&i+1<argc) { if(!pu(argv[++i],&goppa_k)) return 2; }
+        else if((!strcmp(argv[i],"--goppa-k")||!strcmp(argv[i],"--inner-k"))&&i+1<argc) { if(!pu(argv[++i],&goppa_k)) return 2; }
+        else if(!strcmp(argv[i],"--rm-m")&&i+1<argc) { if(!pu(argv[++i],&rm_m)) return 2; hrmm=1; }
+        else if(!strcmp(argv[i],"--rm-r")&&i+1<argc) { if(!pu(argv[++i],&rm_r)) return 2; hrmr=1; }
         else if(!strcmp(argv[i],"--outer-k")&&i+1<argc) { if(!pu(argv[++i],&Mmin)) return 2; Mmax=Mmin; }
         else if(!strcmp(argv[i],"--outer-k-min")&&i+1<argc) { if(!pu(argv[++i],&Mmin)) return 2; }
         else if(!strcmp(argv[i],"--outer-k-max")&&i+1<argc) { if(!pu(argv[++i],&Mmax)) return 2; }
@@ -243,14 +246,26 @@ int main(int argc,char **argv) {
         unsigned maxfield=(1U<<mi);
         unsigned ni_last=nmax<maxfield?nmax:maxfield;
         for(unsigned ni=nmin;ni<=ni_last&&!stopped;++ni) {
-            for(unsigned ti=tmin;ti<=tmax&&ti<=(strcmp(inner_family,"goppa")==0?(ni-1U)/2U:ni-1U)&&!stopped;++ti) {
+            for(unsigned ti=tmin;ti<=tmax&&!stopped;++ti) {
                 unsigned long long mt=(unsigned long long)mi*ti;
                 unsigned long long ki;
                 unsigned di, radius, selected_k;
                 double lp;
-                if(mt>=ni || ni>(1U<<mi)-(unsigned)ti) continue;
-                ki=(unsigned long long)ni-mt;
-                di=!strcmp(inner_family,"goppa")?2U*ti+1U:ti+1U;
+                if(!strcmp(inner_family,"rm")) {
+                    unsigned j, comb=1U, dim=1U;
+                    if(ni!=maxfield || ti>mi) continue;
+                    for(j=1U;j<=ti;++j) {
+                        comb=(comb*(mi-j+1U))/j;
+                        dim+=comb;
+                    }
+                    ki=dim;
+                    di=1U<<(mi-ti);
+                } else {
+                    if(ti>(!strcmp(inner_family,"goppa")?(ni-1U)/2U:ni-1U)) continue;
+                    if(mt>=ni || ni>(1U<<mi)-(unsigned)ti) continue;
+                    ki=(unsigned long long)ni-mt;
+                    di=!strcmp(inner_family,"goppa")?2U*ti+1U:ti+1U;
+                }
                 radius=(di-1U)/2U;
                 /* Default to the smallest inner dimension that can carry one outer symbol. */
                 selected_k=goppa_k?goppa_k:mo;
@@ -285,6 +300,7 @@ int main(int argc,char **argv) {
     if(!strcmp(curve,"miura")||!strcmp(curve,"bbgs"))
         puts("# NOTE: caller-supplied curve n,g/field parameters are not independently certified.");
     puts("# DFR is a conservative BDD upper bound; default inner dimension is m_outer, using a subcode (not coordinate shortening).");
+    if(!strcmp(inner_family,"rm")) puts("# RM inner: exact parameters [2^m, sum_{j=0}^r C(m,j), 2^(m-r)]; parent-code BDD radius with subcode-membership check assumed.");
     puts("# No codewords or finite-field objects are constructed; Miura/BBGS curve inputs are not independently certified.");
     return stopped?1:0;
 }
