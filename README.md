@@ -648,3 +648,81 @@ Gabidulin符号は `GF(2^m)` 上のランク距離符号です。長さ `n` は 
 BSCと内符号の保証距離を指定するモードもあります。独立同分布の内符号出力を仮定し、BSCモードは保証訂正半径外を全て失敗として数える上界です。重み分布だけから任意の復号器の厳密DFRが決まるわけではありません。
 
 重み分布ファイルを使う場合は、`examples/repetition3_weight_enumerator.txt` を形式例として参照できます。これは二元線形内符号のML復号に対するペアワイズ和集合上界を計算するモードです。
+
+
+## RM 内符号 + AG 外符号の理論DFR探索
+
+concat_family_search は、既存の Binary Goppa / Alternant 内符号に加えて、Reed--Muller 内符号 RM(r,m) を扱います。外符号には次の one-point AG 曲線族を指定できます。
+
+- BBGS
+- Miura の C_{a,b} 型
+- Suzuki
+- Hermite（Hermitian）
+
+### RM 内符号のパラメータ
+
+RM(r,m) の二元パラメータは
+
+\[
+n_i=2^m,\qquad
+k_i=\sum_{j=0}^{r}\binom{m}{j},\qquad
+d_i=2^{m-r}.
+\]
+
+内符号の保証訂正半径は t_i=floor((d_i-1)/2) として評価します。外符号の1シンボルは m_o ビットなので、連接に使う内符号の次元は少なくとも m_o 必要です。既定では m_o 次元の部分符号を選ぶモデルです（座標短縮ではありません）。
+
+親RM符号の有界距離復号と部分符号所属検査を仮定します。半径内では親符号の一意復号保証が使えます。半径外の誤りパターンはすべて内符号失敗として数える保守的な上界です。プログラム自体はRM復号器や生成行列を構成しません。
+
+### BBGS + RM(1,5) の例
+
+以前検討した GF(64) 上の BBGS データ n_o=1009,g=123 を入力する例です。RM(1,5) は [32,6,16] なので、GF(64) の1シンボル（6ビット）を収容できます。
+
+~~~sh
+make concat_family_search
+./concat_family_search --inner-family rm --rm-m 5 --rm-r 1 \
+  --curve bbgs --q 4 --outer-m 6 --outer-n 1009 --outer-g 123 \
+  --channel-p 0.01 --target-log2 -128 \
+  --outer-M-min 246 --outer-M-max 300 \
+  --sort rate --top 20 > rm_bbgs.csv
+
+grep -v '^#' rm_bbgs.csv
+~~~
+
+### 他のAG曲線族との比較
+
+同じRM内符号を指定し、外符号族のパラメータを変更して比較できます。
+
+Hermite（GF(4)、評価点数8、種数1）：
+
+~~~sh
+./concat_family_search --inner-family rm --rm-m 2 --rm-r 1 \
+  --curve hermite --q 2 --channel-p 0.01 --target-log2 -128 \
+  --outer-M-min 2 --outer-M-max 6 --sort rate --top 20
+~~~
+
+Suzuki（q=8、GF(8)、評価点数64、種数14）：
+
+~~~sh
+./concat_family_search --inner-family rm --rm-m 3 --rm-r 1 \
+  --curve suzuki --q 8 --channel-p 0.01 --target-log2 -128 \
+  --outer-M-min 28 --outer-M-max 50 --sort rate --top 20
+~~~
+
+Miura C_{3,4}（GF(64)、評価点数96、種数3）：
+
+~~~sh
+./concat_family_search --inner-family rm --rm-m 5 --rm-r 1 \
+  --curve miura --a 3 --b 4 --outer-m 6 --outer-n 96 \
+  --channel-p 0.01 --target-log2 -128 \
+  --outer-M-min 6 --outer-M-max 60 --sort rate --top 20
+~~~
+
+### 比較上の注意
+
+- Hermite と Suzuki の q、有限体、評価点数、種数は実装内の標準公式から設定します。
+- Miura は互いに素な a,b から種数 g=(a-1)(b-1)/2 を計算します。有限体次数と評価点数は利用者が指定します。
+- BBGS は q、有限体次数、評価点数、種数を利用者が指定します。
+- Miura / BBGS の曲線の存在、非特異性、有理点数、評価点の具体的構成はこの探索器では再証明しません。入力した曲線データの根拠を別途確認してください。
+- AG外符号は一点評価符号の設計評価 k_o>=M+1-g、d_o>=n_o-M を使います。採用する復号器がこの距離下界から導く保証半径を利用できることが前提です。
+- 出力DFRは独立な内符号ブロック誤りと strict BDD に基づく保守的な理論上界です。実測DFRではありません。
+- RM内符号のほか、既存の goppa と alternant も引き続き指定できます。
