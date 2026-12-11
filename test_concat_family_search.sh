@@ -25,7 +25,7 @@ OUT=$("$BIN" --curve bbgs --q 4 --outer-m 6 --outer-n 20 --outer-g 2 \
 printf '%s\n' "$OUT" | grep -q 'curve=bbgs'
 printf '%s\n' "$OUT" | grep -q 'BBGS: q=4'
 
-# Suzuki curve: q=8, q0=2, n=64, genus=28 over GF(8).
+# Suzuki curve: q=8, q0=2, n=64, genus=14 over GF(8).
 OUT=$("$BIN" --curve suzuki --q 8 --channel-p 0.01 --target-log2 -1 \
   --goppa-m 7 --goppa-n-min 15 --goppa-n-max 15 \
   --goppa-t-min 1 --goppa-t-max 1 --outer-M-min 56 --outer-M-max 56)
