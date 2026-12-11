@@ -150,7 +150,7 @@ int main(int argc,char **argv) {
         if(!ha||!hb||!hm||!hn||!mo||!no||gcd_u(a,b)!=1U||a<2||b<2) {
             fputs("Miura C_ab requires coprime a,b and explicit outer-m,n.\n",stderr);return 2;
         }
-        { unsigned long long gg=((unsigned long long)(a-1U)*(unsigned long long)(b-1U))/2ULL;\n          if(gg>65534ULL){fputs("Miura genus is outside supported range.\\n",stderr);return 2;}\n          g=(unsigned)gg; }
+        { unsigned long long gg=((unsigned long long)(a-1U)*(unsigned long long)(b-1U))/2ULL;
     } else if(!strcmp(curve,"bbgs")) {
         if(!hm||!hn||!hg||!q||!mo||!no||!g) {
             fputs("BBGS requires q, outer-m, outer-n and outer-g.\n",stderr);return 2;
@@ -173,7 +173,11 @@ int main(int argc,char **argv) {
         unsigned ni_last=nmax<maxfield?nmax:maxfield;
         for(unsigned ni=nmin;ni<=ni_last&&!stopped;++ni) {
             for(unsigned ti=tmin;ti<=tmax&&ti<=(ni-1U)/2U&&!stopped;++ti) {
-                unsigned long long ki=(unsigned long long)ni-(unsigned long long)mi*ti;
+                unsigned long long mt=(unsigned long long)mi*ti;
+                unsigned long long ki;
+                double lp;
+                if(mt>=ni) continue;
+                ki=(unsigned long long)ni-mt;
                 double lp;
                 if(ki<mo) continue;
                 lp=binom_tail(ni,ti,pc);
@@ -190,7 +194,7 @@ int main(int argc,char **argv) {
             }
         }
     }
-    if(nresults>1U) qsort(results,nresults,sizeof(results[0]),cmp_result);\n    for(i=0;i<(int)nresults&&i<(int)top;++i) {
+    if(nresults>1U) qsort(results,nresults,sizeof(results[0]),cmp_result);
         Result *r=&results[i];
         printf("%d,binary-goppa,%u,%u,%u,%u,>=%u,%s,%u,%u,%u,%u,%u,>=%u,%u,%u,%.12g,%.12g\n",
           i+1,r->mi,r->ni,r->t,r->ki,2U*r->t+1U,curve,r->mo,r->no,g,r->M,r->ko,r->d,
