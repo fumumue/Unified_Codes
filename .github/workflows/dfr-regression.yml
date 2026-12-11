@@ -22,6 +22,7 @@ jobs:
         run: make test-concat-dfr
       - name: Run Goppa and AG family DFR tests
         run: make test-family-dfr
+      - name: Run HQC-RMRS reference export test
         run: make test-hqc-rmrs-dfr
       - name: Run Alternant-inner AG-outer smoke test
         run: make test-ag-concat-alternant
