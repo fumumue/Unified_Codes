@@ -26,6 +26,9 @@
 #define MAX_N 1000000U
 #define MAX_R 16U
 #define RS_MAX 255U
+#define MAX_TOP 10U
+
+typedef struct { unsigned n1, r, dist; double logdfr, logpi; unsigned long ram, ops; } Candidate;
 
 static double logadd2(double a, double b)
 {
@@ -201,6 +204,7 @@ static void usage(const char *p)
          "  --target-dfr BITS        Require DFR <= 2^(-BITS), default 128\n"
          "  --ram-kb KB              RAM budget for the planning model, default 1024\n"
          "  --max-r R                Maximum RM duplication, 1..16, default 8\n"
+         "  --top N                  Number of candidates to print, 1..10 (default 5)\n"
          "  --help                   Show this help\n\n"
          "The program searches RS[n1,k1] over GF(256), k1=security-bits/8,\n"
          "and duplicated RM(1,7) multiplicity r. It reports a Model-1 upper bound.\n"
@@ -213,11 +217,9 @@ int main(int argc, char **argv)
     unsigned security = 128U, target = 128U, ram_kb = 1024U, max_r = 8U;
     unsigned k1, r, n1;
     double pstar;
-    int i, found = 0, we_set = 0;
-    unsigned best_n1 = 0U, best_r = 0U;
-    double best_logdfr = 0.0, best_logpi = 0.0;
-    unsigned long best_ram = 0UL, best_ops = 0UL;
-    unsigned best_dist = 0U;
+    int i, we_set = 0;
+    unsigned top = 5U, count = 0U, pos;
+    Candidate best[MAX_TOP];
 
     for (i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
@@ -243,6 +245,8 @@ int main(int argc, char **argv)
             if (!parse_u32(argv[++i], &ram_kb)) return 2;
         } else if (!strcmp(argv[i], "--max-r") && i + 1 < argc) {
             if (!parse_u32(argv[++i], &max_r)) return 2;
+        } else if (!strcmp(argv[i], "--top") && i + 1 < argc) {
+            if (!parse_u32(argv[++i], &top)) return 2;
         } else {
             fprintf(stderr, "Unknown or incomplete option: %s\n", argv[i]);
             usage(argv[0]); return 2;
@@ -254,7 +258,8 @@ int main(int argc, char **argv)
         w > 1000U || wr > 1000U || we > 1000U ||
         security == 0U || security % 8U != 0U ||
         security / 8U >= RS_MAX || target == 0U || target > 10000U ||
-        ram_kb == 0U || ram_kb > 1048575U || max_r == 0U || max_r > MAX_R) {
+        ram_kb == 0U || ram_kb > 1048575U || max_r == 0U || max_r > MAX_R ||
+        top == 0U || top > MAX_TOP) {
         fputs("Invalid parameter range. Check n/weights/security/target/RAM/max-r.\n", stderr);
         return 2;
     }
@@ -278,36 +283,39 @@ int main(int argc, char **argv)
             unsigned long ops = estimate_ops(n1, r);
             unsigned dist = (n1 - k1 + 1U) * 64U * r;
             if (logdfr <= -(double)target && mem <= (unsigned long)ram_kb * 1024UL) {
-                if (!found || n1 * r < best_n1 * best_r ||
-                    (n1 * r == best_n1 * best_r && ops < best_ops)) {
-                    found = 1;
-                    best_n1 = n1; best_r = r; best_logdfr = logdfr; best_logpi = logpi;
-                    best_ram = mem; best_ops = ops; best_dist = dist;
+                Candidate c;
+                c.n1=n1; c.r=r; c.dist=dist; c.logdfr=logdfr; c.logpi=logpi;
+                c.ram=mem; c.ops=ops;
+                for (pos=0U; pos<count; ++pos)
+                    if (n1*r < best[pos].n1*best[pos].r ||
+                        (n1*r == best[pos].n1*best[pos].r && ops < best[pos].ops)) break;
+                if (pos < top) {
+                    unsigned j, end = count < top ? count : top-1U;
+                    for (j=end; j>pos; --j) best[j]=best[j-1U];
+                    best[pos]=c;
+                    if (count<top) ++count;
                 }
             }
         }
     }
 
-    if (!found) {
+    if (count == 0U) {
         puts("No candidate satisfies both the requested DFR and RAM budget.");
         puts("Try increasing --ram-kb / --max-r, or revise the target and error weights.");
         return 1;
     }
 
-    puts("\nBest candidate (maximum code rate among candidates meeting the limits):");
-    printf("  Inner code             duplicated RM(1,7), r=%u, [n2=%u,k2=8,d2=%u]\n",
-           best_r, 128U * best_r, 64U * best_r);
-    printf("  Inner RM DFR upper bound 2^(%.6f)\n", best_logpi);
-    printf("  Outer code             shortened RS[n1=%u,k1=%u,d1=%u] over GF(256)\n",
-           best_n1, k1, best_n1 - k1 + 1U);
-    printf("  RS correction radius   t1=%u symbol errors\n", (best_n1 - k1) / 2U);
-    printf("  Concatenated length    %u bits\n", best_n1 * 128U * best_r);
-    printf("  Message dimension      %u bits\n", security);
-    printf("  Minimum-distance bound %u\n", best_dist);
-    printf("  Code rate              %.8f\n", (double)security / (double)(best_n1 * 128U * best_r));
-    printf("  DFR upper bound         2^(%.6f)\n", best_logdfr);
-    printf("  RAM planning estimate   %lu bytes\n", best_ram);
-    printf("  Relative work estimate  %lu units (not CPU cycles)\n", best_ops);
-    puts("\nCaution: Model 1 assumes independent coordinates after replacing the exact error distribution by BSC(p*). The official v5.1 headline DFR values use the refined correlated Model 2. This tool does not certify cryptographic security or actual X68000 runtime/memory fit.");
+    puts("\\nTop candidates (sorted by concatenated length; same Model-1 bound):");
+    puts("rank,inner,rm_r,inner_n,inner_k,inner_d,outer,outer_n,outer_k,outer_d,total_bits,message_bits,rate,log2_inner_dfr,log2_concat_dfr,ram_bytes,relative_ops");
+    for (pos=0U; pos<count; ++pos) {
+        const Candidate *c=&best[pos];
+        printf("%u,RM(1,7)-repeated,%u,%u,8,%u,shortened-RS-GF256,%u,%u,%u,%u,%u,%.9g,%.9f,%.9f,%lu,%lu\\n",
+               pos+1U,c->r,128U*c->r,64U*c->r,c->n1,k1,c->n1-k1+1U,
+               c->n1*128U*c->r,security,
+               (double)security/(double)(c->n1*128U*c->r),
+               c->logpi,c->logdfr,c->ram,c->ops);
+    }
+    printf("\\nDisplayed %u candidate(s); requested %u.\\n",count,top);
+    puts("Caution: Model 1 assumes independent coordinates after replacing the exact error distribution by BSC(p*). The official v5.1 headline DFR values use the refined correlated Model 2. This tool does not certify cryptographic security or actual X68000 runtime/memory fit.");
     return 0;
 }
