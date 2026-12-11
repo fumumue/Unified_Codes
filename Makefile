@@ -15,7 +15,7 @@ CFLAGS += -fopenmp
 LDFLAGS += -fopenmp
 endif
 
-all: moffet hqc_rmrs_dfr concat_dfr
+all: moffet hqc_rmrs_dfr concat_dfr concat_family_search
 
 moffet: moffet_hu_complete_integrated.c
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LDLIBS)
@@ -29,11 +29,20 @@ hqc_rmrs_dfr-x68000: hqc_rmrs_dfr.c
 concat_dfr: concat_dfr.c
 	$(CC) -O2 -std=c99 -Wall -Wextra $(LDFLAGS) -o $@ $< $(LDLIBS)
 
+concat_family_search: concat_family_search.c
+	$(CC) -O2 -std=c99 -Wall -Wextra $(LDFLAGS) -o $@ $< $(LDLIBS)
+
+concat_family_search-x68000: concat_family_search.c
+	$(X68K_CC) $(X68K_CFLAGS) $(X68K_LDFLAGS) -o concat_family_search_x68000 $< $(X68K_LDLIBS)
+
 concat_dfr-x68000: concat_dfr.c
 	$(X68K_CC) $(X68K_CFLAGS) $(X68K_LDFLAGS) -o concat_dfr_x68000 $< $(X68K_LDLIBS)
 
 test-concat-dfr: concat_dfr test_concat_dfr.sh
 	sh test_concat_dfr.sh ./concat_dfr
+
+test-family-dfr: concat_family_search test_concat_family_search.sh
+	sh test_concat_family_search.sh ./concat_family_search
 
 test-hqc-rmrs-dfr: hqc_rmrs_dfr test_hqc_rmrs_dfr.sh
 	sh test_hqc_rmrs_dfr.sh ./hqc_rmrs_dfr
@@ -42,6 +51,6 @@ test-ag-concat-alternant: moffet test_ag_concat_alternant.sh
 	sh test_ag_concat_alternant.sh ./moffet
 
 clean:
-	rm -f moffet hqc_rmrs_dfr hqc_rmrs_dfr_x68000 concat_dfr concat_dfr_x68000
+	rm -f moffet hqc_rmrs_dfr hqc_rmrs_dfr_x68000 concat_dfr concat_dfr_x68000 concat_family_search concat_family_search_x68000
 
-.PHONY: all clean test-concat-dfr test-hqc-rmrs-dfr test-ag-concat-alternant hqc_rmrs_dfr-x68000 concat_dfr-x68000
+.PHONY: all clean test-concat-dfr test-hqc-rmrs-dfr test-ag-concat-alternant test-family-dfr hqc_rmrs_dfr-x68000 concat_dfr-x68000 concat_family_search-x68000
