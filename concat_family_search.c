@@ -150,7 +150,7 @@ int main(int argc,char **argv) {
         if(!ha||!hb||!hm||!hn||!mo||!no||gcd_u(a,b)!=1U||a<2||b<2) {
             fputs("Miura C_ab requires coprime a,b and explicit outer-m,n.\n",stderr);return 2;
         }
-        g=((a-1U)*(b-1U))/2U;
+        { unsigned long long gg=((unsigned long long)(a-1U)*(unsigned long long)(b-1U))/2ULL;\n          if(gg>65534ULL){fputs("Miura genus is outside supported range.\\n",stderr);return 2;}\n          g=(unsigned)gg; }
     } else if(!strcmp(curve,"bbgs")) {
         if(!hm||!hn||!hg||!q||!mo||!no||!g) {
             fputs("BBGS requires q, outer-m, outer-n and outer-g.\n",stderr);return 2;
