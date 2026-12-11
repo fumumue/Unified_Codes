@@ -1,24 +1,31 @@
-name: HQC RMRS candidate regression
+name: Concatenated-code DFR regressions
 
 on:
   push:
     branches: [feature/dfr-reverse-design]
     paths:
       - "hqc_rmrs_dfr.c"
+      - "concat_search.c"
       - "Makefile"
+      - "README_CONCAT_DFR_ja.md"
       - ".github/workflows/hqc-rmrs-candidates.yml"
   pull_request:
     paths:
       - "hqc_rmrs_dfr.c"
+      - "concat_search.c"
       - "Makefile"
+      - "README_CONCAT_DFR_ja.md"
       - ".github/workflows/hqc-rmrs-candidates.yml"
 
 jobs:
-  hqc-rmrs-top-five:
+  dfr-regressions:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build HQC RMRS calculator
-        run: make hqc_rmrs_dfr
-      - name: Verify five candidates are emitted
+      - name: Build HQC RMRS and generic reverse-search tools
+        run: |
+          make hqc_rmrs_dfr concat_search
+      - name: Run HQC RMRS regression
         run: make test-hqc-rmrs
+      - name: Run concatenated-code reverse-search smoke test
+        run: make test-concat-search
