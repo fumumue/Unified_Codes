@@ -155,7 +155,7 @@ int main(int argc,char **argv) {
         if(!strcmp(argv[i],"--help")||!strcmp(argv[i],"-h")){usage(argv[0]);return 0;}
         else if(!strcmp(argv[i],"--curve")&&i+1<argc) curve=argv[++i];
         else if(!strcmp(argv[i],"--inner-family")&&i+1<argc) inner_family=argv[++i];
-        else if(!strcmp(argv[i],"--sort")&&i+1<argc) { const char *v=argv[++i]; if(!strcmp(v,"rate")) sort_by_rate=1; else if(!strcmp(v,"dfr")) sort_by_rate=0; else { fputs("--sort must be dfr or rate.\\n",stderr); return 2; } }
+        else if(!strcmp(argv[i],"--sort")&&i+1<argc) { const char *v=argv[++i]; if(!strcmp(v,"rate")) sort_by_rate=1; else if(!strcmp(v,"dfr")) sort_by_rate=0; else { fputs("--sort must be dfr or rate.\n",stderr); return 2; } }
         else if(!strcmp(argv[i],"--goppa-m")&&i+1<argc) { if(!pu(argv[++i],&mmin)) return 2; mmax=mmin; }
         else if(!strcmp(argv[i],"--goppa-k")&&i+1<argc) { if(!pu(argv[++i],&goppa_k)) return 2; }
         else if(!strcmp(argv[i],"--outer-k")&&i+1<argc) { if(!pu(argv[++i],&Mmin)) return 2; Mmax=Mmin; }
