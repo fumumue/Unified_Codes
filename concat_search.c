@@ -16,7 +16,7 @@
 
 #define LN2 0.69314718055994530942
 #define MAX_KEEP 100
-#define MAX_INNERS 2000
+#define MAX_INNERS 512
 
 typedef struct {
     char family[16];
