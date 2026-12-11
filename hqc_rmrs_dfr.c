@@ -312,7 +312,7 @@ int main(int argc, char **argv)
     printf("  RAM planning estimate   %lu bytes\n", best_ram);
     printf("  Relative work estimate  %lu units (not CPU cycles)\n", best_ops);
     if (reference_output) {
-        printf("REFERENCE pstar=%.17g log2_dfr=%.17g rs_n=%u rm_r=%u\\n",
+        printf("REFERENCE pstar=%.17g log2_dfr=%.17g rs_n=%u rm_r=%u\n",
                pstar, best_logdfr, best_n1, best_r);
     }
     puts("\nCaution: Model 1 assumes independent coordinates after replacing the exact error distribution by BSC(p*). The official v5.1 headline DFR values use the refined correlated Model 2. This tool does not certify cryptographic security or actual X68000 runtime/memory fit.");
