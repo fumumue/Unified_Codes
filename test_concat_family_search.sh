@@ -3,7 +3,7 @@ set -eu
 BIN=${1:-./concat_family_search}
 
 # Hermite curve, Binary Goppa inner.
-OUT=$("$BIN" --curve hermite --q 2 --channel-p 0.01 --target-log2 -1 \
+OUT=$("$BIN" --curve hermite --q 2 --channel-p 0.01 --target-log2-min -1 --target-log2-max 0 \
   --goppa-m 3 --goppa-k 3 --goppa-n-min 7 --goppa-n-max 7 \
   --goppa-t-min 1 --goppa-t-max 1 --outer-M-min 2 --outer-M-max 3)
 printf '%s\n' "$OUT" | grep -q 'curve=hermite'
