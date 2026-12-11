@@ -5866,7 +5866,7 @@ static void usage(void) {
       "                      specs: goppa:m:t[:n], alt:m:n:t, bch:m:t[:n[:b]],\n"
       "                             srivastava:m:s[:n[:mu]], gs:m:s:t[:n]\n"
       "                      inner field degree must match the outer AG field;\n"
-      "                      k_inner >= m (FR-VOTE path requires k_inner = m).\n"
+      "                      k_inner >= m; excess information bits are shortened to zero.\n"
       "                      add --pole to opt in to multi-point AG concatenation\n"
       "  --concat-burst  inject a contiguous burst in the transmitted bit stream\n"
       "  --interleave D  interleave D adjacent inner blocks (default 1 = off)\n"
@@ -11542,8 +11542,8 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
     bc_free(In);
     return 2;
   }
-  if (In->k != outer_m) {
-    fprintf(stderr, "ERROR: inner binary code dimension must equal m exactly for FR-VOTE: k=%d, m=%d.\n",
+  if (In->k < outer_m) {
+    fprintf(stderr, "ERROR: inner binary code dimension must be at least m for FR-VOTE: k=%d, m=%d.\n",
             In->k, outer_m);
     bc_free(In);
     return 2;
