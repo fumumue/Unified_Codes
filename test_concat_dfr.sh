@@ -25,3 +25,12 @@ printf '%s\n' "$OUT" | grep -q 'Candidates meeting target: 3'
 printf '%s\n' "$OUT" | grep -q 'inner alternant(m,n,t)'
 
 echo "concat_dfr tests: PASS"
+
+# Direct log2 threshold is needed to compare against the computed HQC-RMRS baseline.
+OUT=$("$BIN" --search --target-log2 -10 --channel-p 0.01 \
+    --inner-n-min 15 --inner-n-max 15 \
+    --inner-d-min 3 --inner-d-max 7 \
+    --outer-n-min 10 --outer-n-max 10 \
+    --outer-k-min 5 --outer-k-max 8 \
+    --outer-d-min 3 --outer-d-max 6 --top 5)
+printf '%s\n' "$OUT" | grep -q 'Target: log2(DFR) <= -10'
