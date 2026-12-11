@@ -33,6 +33,8 @@ static Result results[MAX_RESULTS];
 static unsigned nresults;
 static unsigned long tests, cells;
 static double target_min=-HUGE_VAL, target_max=0.0;
+static int sort_by_rate=0;
+static unsigned top_limit=10;
 
 static int pu(const char *s, unsigned *v) {
     char *e; unsigned long x;
@@ -88,9 +90,18 @@ static double outer_tail(unsigned n,unsigned d,double logp) {
 }
 static int cmp_result(const void *aa,const void *bb) {
     const Result *a=(const Result *)aa,*b=(const Result *)bb;
-    /* Closest to the upper edge of the accepted interval first. */
-    if(a->logdfr>b->logdfr) return -1;
-    if(a->logdfr<b->logdfr) return 1;
+    if(sort_by_rate) {
+        double ra=(double)(a->mo*a->ko)/(double)(a->ni*a->no);
+        double rb=(double)(b->mo*b->ko)/(double)(b->ni*b->no);
+        if(ra>rb) return -1;
+        if(ra<rb) return 1;
+        if(a->logdfr>b->logdfr) return -1;
+        if(a->logdfr<b->logdfr) return 1;
+    } else {
+        /* Closest to the upper edge of the accepted DFR interval first. */
+        if(a->logdfr>b->logdfr) return -1;
+        if(a->logdfr<b->logdfr) return 1;
+    }
     if(a->mi!=b->mi) return a->mi<b->mi?-1:1;
     if(a->ni!=b->ni) return a->ni<b->ni?-1:1;
     if(a->t!=b->t) return a->t<b->t?-1:1;
@@ -98,8 +109,19 @@ static int cmp_result(const void *aa,const void *bb) {
 }
 static int add_result(Result r) {
     if(r.logdfr<target_min || r.logdfr>target_max) return 1;
-    if(nresults>=MAX_RESULTS) return 0;
-    results[nresults++]=r; return 1;
+    if(nresults < top_limit) {
+        if(nresults>=MAX_RESULTS) return 0;
+        results[nresults++]=r;
+        return 1;
+    }
+    /* Retain only the best requested top-N candidates. */
+    {
+        unsigned worst=0,j;
+        for(j=1;j<nresults;++j)
+            if(cmp_result(&results[worst],&results[j])<0) worst=j;
+        if(cmp_result(&r,&results[worst])<0) results[worst]=r;
+    }
+    return 1;
 }
 static int is_pow2(unsigned x) { return x && !(x&(x-1U)); }
 static unsigned log2u(unsigned x) { unsigned r=0; while(x>1U){x>>=1;++r;} return r; }
@@ -116,6 +138,7 @@ static void usage(const char *p) {
     puts("  Miura: --a A --b B --outer-m M --outer-n N; BBGS: --q Q --outer-m M --outer-n N --outer-g G");
     puts("  RS: --outer-m M --outer-n N (<=2^M-1); --outer-k-min/max K (or --outer-k K)");
     puts("  AG: --outer-M-min/max M; all modes accept --top N");
+    puts("  --sort dfr|rate (rate: concatenated rate descending)");
     puts("Use --target-log2 X for an upper bound, or --target-log2-min L --target-log2-max U for an inclusive interval.");
     puts("Output is CSV. No finite-field curve or code is constructed.");
 }
@@ -123,7 +146,7 @@ int main(int argc,char **argv) {
     const char *curve=NULL, *inner_family="goppa";
     unsigned q=0,a=0,b=0,mo=0,no=0,g=0,goppa_k=0;
     unsigned mmin=8,mmax=8,nmin=64,nmax=255,tmin=1,tmax=8;
-    unsigned Mmin=0,Mmax=0,top=100;
+    unsigned Mmin=0,Mmax=0,top=10;
     double pc=-1.0,target=0.0;
     int hpc=0,htarget=0,hmin=0,hmax=0,hm=0,hn=0,hg=0,ha=0,hb=0;
     int i,stopped=0;
@@ -132,6 +155,7 @@ int main(int argc,char **argv) {
         if(!strcmp(argv[i],"--help")||!strcmp(argv[i],"-h")){usage(argv[0]);return 0;}
         else if(!strcmp(argv[i],"--curve")&&i+1<argc) curve=argv[++i];
         else if(!strcmp(argv[i],"--inner-family")&&i+1<argc) inner_family=argv[++i];
+        else if(!strcmp(argv[i],"--sort")&&i+1<argc) { const char *v=argv[++i]; if(!strcmp(v,"rate")) sort_by_rate=1; else if(!strcmp(v,"dfr")) sort_by_rate=0; else { fputs("--sort must be dfr or rate.\\n",stderr); return 2; } }
         else if(!strcmp(argv[i],"--goppa-m")&&i+1<argc) { if(!pu(argv[++i],&mmin)) return 2; mmax=mmin; }
         else if(!strcmp(argv[i],"--goppa-k")&&i+1<argc) { if(!pu(argv[++i],&goppa_k)) return 2; }
         else if(!strcmp(argv[i],"--outer-k")&&i+1<argc) { if(!pu(argv[++i],&Mmin)) return 2; Mmax=Mmin; }
@@ -163,6 +187,7 @@ int main(int argc,char **argv) {
        nmin<2||nmin>nmax||tmin<1||tmin>tmax||top==0||target_min>target_max|| (hmin&&!hmax&&!htarget) || (hmax&&!hmin&&!htarget)) {
         fputs("Invalid or missing required parameters.\n",stderr);usage(argv[0]);return 2;
     }
+    top_limit=top;
     if(!hmin) target_min=-HUGE_VAL;
     if(!hmax && htarget) target_max=target;
     if(strcmp(inner_family,"goppa") && strcmp(inner_family,"alternant")) { fputs("Inner family must be goppa or alternant.\n",stderr); return 2; }
