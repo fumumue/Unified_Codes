@@ -160,6 +160,6 @@ done
 echo "Completed jobs: $runs; results: $(wc -l < "$TMP.raw" | tr -d ' ')" >&2
 echo "CSV: $OUT" >&2
 if [ "$partial" -eq 1 ]; then
-  echo "WARNING: --max-runs reached; results are partial. Increase --max-runs to continue the sweep." >&2
+  echo "WARNING: a run limit or C safety limit was reached; results are partial. Adjust ranges or limits before treating the sweep as complete." >&2
   exit 1
 fi
