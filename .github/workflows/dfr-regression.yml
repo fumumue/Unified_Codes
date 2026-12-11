@@ -20,7 +20,8 @@ jobs:
         run: make concat_dfr concat_family_search hqc_rmrs_dfr moffet
       - name: Run DFR calculator tests
         run: make test-concat-dfr
-      - name: Run Goppa and AG family DFR tests\n        run: make test-family-dfr\n      - name: Run HQC-RMRS reference export test
+      - name: Run Goppa and AG family DFR tests
+        run: make test-family-dfr
         run: make test-hqc-rmrs-dfr
       - name: Run Alternant-inner AG-outer smoke test
         run: make test-ag-concat-alternant
