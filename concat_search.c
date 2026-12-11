@@ -70,6 +70,12 @@ static void binom_tails(unsigned n,double logp,double *tails)
         for(j=0;j<=n;++j) tails[j]=NAN;
         return;
     }
+    if(logp>=0.0) {
+        for(j=0;j<n;++j) tails[j]=0.0;
+        tails[n]=-HUGE_VAL;
+        free(prob);
+        return;
+    }
     if(logp==-HUGE_VAL) {
         for(j=0;j<=n;++j) prob[j]=(j==0U)?0.0:-HUGE_VAL;
     } else {
