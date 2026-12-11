@@ -35,7 +35,6 @@ static unsigned nresults;
 static unsigned long tests, cells;
 static double target_min=-HUGE_VAL, target_max=0.0;
 static double rate_min=0.0, rate_max=1.0;
-static int have_rate_min=0, have_rate_max=0;
 static int sort_by_rate=0;
 static unsigned top_limit=10;
 
@@ -166,8 +165,8 @@ int main(int argc,char **argv) {
         else if(!strcmp(argv[i],"--curve")&&i+1<argc) curve=argv[++i];
         else if(!strcmp(argv[i],"--inner-family")&&i+1<argc) inner_family=argv[++i];
         else if(!strcmp(argv[i],"--sort")&&i+1<argc) { const char *v=argv[++i]; if(!strcmp(v,"rate")) sort_by_rate=1; else if(!strcmp(v,"dfr")) sort_by_rate=0; else { fputs("--sort must be dfr or rate.\n",stderr); return 2; } }
-        else if(!strcmp(argv[i],"--rate-min")&&i+1<argc) { if(!pd(argv[++i],&rate_min)) return 2; have_rate_min=1; }
-        else if(!strcmp(argv[i],"--rate-max")&&i+1<argc) { if(!pd(argv[++i],&rate_max)) return 2; have_rate_max=1; }
+        else if(!strcmp(argv[i],"--rate-min")&&i+1<argc) { if(!pd(argv[++i],&rate_min)) return 2; }
+        else if(!strcmp(argv[i],"--rate-max")&&i+1<argc) { if(!pd(argv[++i],&rate_max)) return 2; }
         else if(!strcmp(argv[i],"--goppa-m")&&i+1<argc) { if(!pu(argv[++i],&mmin)) return 2; mmax=mmin; }
         else if((!strcmp(argv[i],"--goppa-k")||!strcmp(argv[i],"--inner-k"))&&i+1<argc) { if(!pu(argv[++i],&goppa_k)) return 2; }
         else if(!strcmp(argv[i],"--rm-m")&&i+1<argc) { if(!pu(argv[++i],&rm_m)) return 2; hrmm=1; }
@@ -311,7 +310,7 @@ int main(int argc,char **argv) {
           r->ni*r->no,r->mo*r->ko,r->di*r->d,r->logdfr,
           result_rate(r));
     }
-    fprintf(stderr,"tested=%lu candidates_meeting_all_constraints=%u displayed=%u\\n",tests,nresults,nresults<top?nresults:top);
+    fprintf(stderr,"tested=%lu candidates_meeting_all_constraints=%u displayed=%u\n",tests,nresults,nresults<top?nresults:top);
     if(stopped) fputs("Search stopped at safety/result limit; narrow the parameter ranges.\n",stderr);
     if(!nresults) puts("# no candidates met the target");
     if(!strcmp(curve,"miura")||!strcmp(curve,"bbgs"))
