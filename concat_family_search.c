@@ -132,7 +132,7 @@ static void usage(const char *p) {
     printf("Usage: %s --curve hermite|miura|bbgs|suzuki|rs --channel-p P [--target-log2 X | --target-log2-min L --target-log2-max U] [options]\n",p);
     puts("Inner options: --inner-family goppa|alternant|rm (default goppa)");
     puts("  Goppa/Alternant: --goppa-m M or --goppa-m-min/max M; --goppa-n-min/max N; --goppa-t-min/max T");
-    puts("  --goppa-k K (selected inner dimension; default outer symbol width)");
+    puts("  --inner-k K (selected inner dimension; default outer symbol width; --goppa-k is an alias)");
     puts("  RM: --rm-m M --rm-r R (RM(R,M), length 2^M, dimension sum C(M,j), distance 2^(M-R))");
     puts("AG curve options:");
     puts("  Hermite: --q Q (GF(q^2), n=q^3, g=q(q-1)/2)");
