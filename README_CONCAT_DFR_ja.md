@@ -233,3 +233,67 @@ sh compare_hqc_rmrs.sh hqc1 \
 HQC-3/HQC-5 は先頭の preset 名を `hqc3` / `hqc5` に変更します。スクリプトは `hqc_rmrs_dfr` と `concat_dfr` の実行ファイルがカレントディレクトリにあることを前提とします。
 
 このスクリプトが行うのは、HQC-RMRS の Model 1 上界と同じ `pstar` を使った比較です。代替符号の DFR も保証距離に基づく保守的な上界なので、実測値や公式 Model 2 の値ではありません。現時点で符号族の構成条件まで確認する探索は Alternant×AG アダプターだけです。一般探索は (n,k,d) の抽象候補です。
+
+
+## 符号族を指定する理論DFR探索（Binary Goppa × AG）
+
+実際の生成行列・符号語・曲線上の点を構成せず、設計距離と次元の理論的下界から、Binary Goppa内符号とAG外符号の組を探索する補助プログラムです。
+
+ビルド：
+
+```sh
+make concat_family_search
+```
+
+### Hermite曲線
+
+```sh
+./concat_family_search --curve hermite --q 4 \
+  --channel-p 0.01 --target-log2 -128 \
+  --goppa-m-min 8 --goppa-m-max 10 \
+  --goppa-n-min 128 --goppa-n-max 255 \
+  --goppa-t-min 2 --goppa-t-max 8 \
+  --outer-M-min 24 --outer-M-max 60 --top 100
+```
+
+Hermite曲線 (y^q+y=x^{q+1}) は GF((q^2)) 上で扱い、(n=q^3)、(g=q(q-1)/2) とします。ここで n は無限遠点を除いた評価点数です。q は2のべき乗に限ります。
+
+### Miura の (C_{a,b}) 型
+
+```sh
+./concat_family_search --curve miura --a 3 --b 4 \
+  --outer-m 6 --outer-n 96 \
+  --channel-p 0.01 --target-log2 -128 \
+  --goppa-m-min 8 --goppa-m-max 10 \
+  --goppa-n-min 128 --goppa-n-max 255 \
+  --goppa-t-min 2 --goppa-t-max 8
+```
+
+互いに素な a,b を指定し、(g=(a-1)(b-1)/2) を使います。これは一つの無限遠点を持つ標準的な (C_{a,b}) 型の滑らかなモデルを仮定した種数式です。外符号の評価点数 n と有限体次数 m は明示指定します。
+
+### BBGS曲線
+
+```sh
+./concat_family_search --curve bbgs --q 4 \
+  --outer-m 6 --outer-n 1009 --outer-g 123 \
+  --channel-p 0.01 --target-log2 -128 \
+  --goppa-m-min 8 --goppa-m-max 10 \
+  --goppa-n-min 128 --goppa-n-max 255 \
+  --goppa-t-min 2 --goppa-t-max 8
+```
+
+BBGSでは q、有限体次数、評価点数 n、種数 g を入力します。プログラムは曲線の存在・非特異性・有理点数を再証明しません。入力した曲線データの出典と条件を別途確認してください。上の数値はCLI形式を示す例であり、任意の q に対する一般公式を意味しません。
+
+### 数学モデルとCSV出力
+
+- Binary Goppa内符号：(k_i\ge n_i-m_i t)、(d_i\ge 2t+1)。
+- AG外符号：一一点評価符号 (C_L(D,MP)) の標準的な評価として (k_o\ge M+1-g)、(d_o\ge n_o-M)。(2g-2<M<n_o) の範囲で探索します。
+- 連接符号：外符号のGF((2^{m_o}))シンボルを内符号の (m_o) 次元部分符号へ写すため、(k_i\ge m_o) を要求します。選択した連接符号の次元は (m_o k_o) 以上、距離下界は (d_i d_o) です。
+- 内符号の失敗確率は BSC(p) に対する保証半径 t の外側の二項分布確率で上から評価し、外符号もその誤り確率に対する厳密な二項尾確率で評価します。独立ブロック誤り・strict BDDの理論上界であり、実際の復号器の測定DFRではありません。
+- 出力はCSV形式です。標準出力をファイルへ保存すれば表計算ソフトでも扱えます。
+
+```sh
+./concat_family_search ... > candidates.csv
+```
+
+この初版で符号族を直接指定できる組み合わせは Binary Goppa内符号 × Hermite/Miura/BBGS外符号です。Alternant内符号との組み合わせやAG内符号、AG同士などの全組み合わせ探索は、まだ実装対象として残っています。
