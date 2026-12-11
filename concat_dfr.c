@@ -348,7 +348,7 @@ static int run_search_alternant_ag(unsigned imin,unsigned imax,
     unsigned mi,ni,ti,M,shown;
     int stopped=0;
     unsigned long long kinner;
-    if(Mmin==0) Mmin=(genus==0)?1U:(2U*genus-1U);
+    if(Mmin==0) Mmin=(genus==0)?1U:(2U*genus);
     if(Mmax==0 || Mmax>=outer_n) Mmax=outer_n-1U;
     if(imin<1 || imax>12 || imin>imax || nmin<2 || nmin>nmax ||
        tmin<1 || tmin>tmax || outer_m<1 || outer_m>12 ||
