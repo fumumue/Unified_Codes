@@ -193,7 +193,11 @@ int main(int argc,char **argv) {
     top_limit=top;
     if(!hmin) target_min=-HUGE_VAL;
     if(!hmax && htarget) target_max=target;
-    if(strcmp(inner_family,"goppa") && strcmp(inner_family,"alternant")) { fputs("Inner family must be goppa or alternant.\n",stderr); return 2; }
+    if(strcmp(inner_family,"goppa") && strcmp(inner_family,"alternant") && strcmp(inner_family,"rm")) { fputs("Inner family must be goppa, alternant or rm.\n",stderr); return 2; }
+    if(!strcmp(inner_family,"rm")) {
+        if(!hrmm || !hrmr || rm_m<2 || rm_m>16 || rm_r>rm_m) { fputs("RM requires --rm-m M (2..16) and --rm-r R (0..M).\n",stderr); return 2; }
+        mmin=mmax=rm_m; tmin=tmax=rm_r; nmin=nmax=(1U<<rm_m);
+    } else if(hrmm || hrmr) { fputs("--rm-m/--rm-r require --inner-family rm.\n",stderr); return 2; }
     if(!strcmp(curve,"rs")) {
         if(!mo || !no || mo>16 || no>((1U<<mo)-1U)) { fputs("RS requires --outer-m (1..16), --outer-n <= 2^m-1.\n",stderr); return 2; }
         g=0;
