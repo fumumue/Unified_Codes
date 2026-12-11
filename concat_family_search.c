@@ -148,9 +148,15 @@ int main(int argc,char **argv) {
         mo=2U*log2u(q); no=q*q*q; g=q*(q-1U)/2U;
     } else if(!strcmp(curve,"miura")) {
         if(!ha||!hb||!hm||!hn||!mo||!no||gcd_u(a,b)!=1U||a<2||b<2) {
-            fputs("Miura C_ab requires coprime a,b and explicit outer-m,n.\n",stderr);return 2;
+            fputs("Miura C_ab requires coprime a,b and explicit outer-m,n.\\n",stderr);return 2;
         }
-        { unsigned long long gg=((unsigned long long)(a-1U)*(unsigned long long)(b-1U))/2ULL;
+        {
+            unsigned long long gg=((unsigned long long)(a-1U)*(unsigned long long)(b-1U))/2ULL;
+            if(gg>65534ULL) {
+                fputs("Miura genus is outside supported range.\\n",stderr);return 2;
+            }
+            g=(unsigned)gg;
+        }
     } else if(!strcmp(curve,"bbgs")) {
         if(!hm||!hn||!hg||!q||!mo||!no||!g) {
             fputs("BBGS requires q, outer-m, outer-n and outer-g.\n",stderr);return 2;
@@ -178,7 +184,6 @@ int main(int argc,char **argv) {
                 double lp;
                 if(mt>=ni) continue;
                 ki=(unsigned long long)ni-mt;
-                double lp;
                 if(ki<mo) continue;
                 lp=binom_tail(ni,ti,pc);
                 for(unsigned M=Mmin;M<=Mmax;++M) {
@@ -195,8 +200,9 @@ int main(int argc,char **argv) {
         }
     }
     if(nresults>1U) qsort(results,nresults,sizeof(results[0]),cmp_result);
+    for(i=0;i<(int)nresults&&i<(int)top;++i) {
         Result *r=&results[i];
-        printf("%d,binary-goppa,%u,%u,%u,%u,>=%u,%s,%u,%u,%u,%u,%u,>=%u,%u,%u,%.12g,%.12g\n",
+        printf("%d,binary-goppa,%u,%u,%u,%u,>=%u,%s,%u,%u,%u,%u,%u,>=%u,%u,%u,%.12g,%.12g\\n",
           i+1,r->mi,r->ni,r->t,r->ki,2U*r->t+1U,curve,r->mo,r->no,g,r->M,r->ko,r->d,
           r->ni*r->no,r->mo*r->ko,(2U*r->t+1U)*r->d,r->logdfr,
           (double)(r->mo*r->ko)/(double)(r->ni*r->no));
