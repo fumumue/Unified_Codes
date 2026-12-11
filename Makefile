@@ -35,7 +35,10 @@ concat_dfr-x68000: concat_dfr.c
 test-concat-dfr: concat_dfr test_concat_dfr.sh
 	sh test_concat_dfr.sh ./concat_dfr
 
+test-ag-concat-alternant: moffet test_ag_concat_alternant.sh
+	sh test_ag_concat_alternant.sh ./moffet
+
 clean:
 	rm -f moffet hqc_rmrs_dfr hqc_rmrs_dfr_x68000 concat_dfr concat_dfr_x68000
 
-.PHONY: all clean test-concat-dfr hqc_rmrs_dfr-x68000 concat_dfr-x68000
+.PHONY: all clean test-concat-dfr test-ag-concat-alternant hqc_rmrs_dfr-x68000 concat_dfr-x68000
