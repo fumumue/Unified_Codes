@@ -86,7 +86,13 @@ static double outer_tail(unsigned n,unsigned d,double logp) {
     return sum>0.0?0.0:sum;
 }
 static int cmp_result(const void *aa,const void *bb) {
-    const Result *a=(const Result *)aa,*b=(const Result *)bb;\n    if(a->logdfr<b->logdfr) return -1;\n    if(a->logdfr>b->logdfr) return 1;\n    if(a->mi!=b->mi) return a->mi<b->mi?-1:1;\n    if(a->ni!=b->ni) return a->ni<b->ni?-1:1;\n    if(a->t!=b->t) return a->t<b->t?-1:1;\n    return a->M<b->M?-1:(a->M>b->M?1:0);\n}\nstatic int add_result(Result r,double target) {
+    const Result *a=(const Result *)aa,*b=(const Result *)bb;
+    if(a->logdfr<b->logdfr) return -1;
+    if(a->logdfr>b->logdfr) return 1;
+    if(a->mi!=b->mi) return a->mi<b->mi?-1:1;
+    if(a->ni!=b->ni) return a->ni<b->ni?-1:1;
+    if(a->t!=b->t) return a->t<b->t?-1:1;
+    return a->M<b->M?-1:(a->M>b->M?1:0);\n}\nstatic int add_result(Result r,double target) {
     if(r.logdfr>target) return 1;
     if(nresults>=MAX_RESULTS) return 0;
     results[nresults++]=r; return 1;
