@@ -13102,12 +13102,12 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
       printf("# outer FR-VOTE recovered %d symbol errors exactly\n", outer_weight);
   }
 
-  printf("\n# AG/Goppa concatenation (Niederreiter outer syndrome): %s\n",
+  printf("\n# AG/alternant-family concatenation (Niederreiter outer syndrome): %s\n",
          successes == trials ? "[OK]" : "[FAIL]");
   printf("# Exact recoveries : %d/%d\n", successes, trials);
   printf("# Detected failures: %d\n", detected);
   printf("# Wrong outer words: %d\n", wrong);
-  printf("# Inner Goppa decode failures: %d\n", inner_failures);
+  printf("# Inner alternant-family decode failures: %d\n", inner_failures);
   printf("# Outer symbol errors: average %.2f, maximum %d\n",
          trials ? (double)outer_errors_total / trials : 0.0, max_outer_errors);
   printf("# Average encode   : %.6f s\n", enc_total / trials);
