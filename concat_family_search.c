@@ -93,7 +93,8 @@ static int cmp_result(const void *aa,const void *bb) {
     if(a->ni!=b->ni) return a->ni<b->ni?-1:1;
     if(a->t!=b->t) return a->t<b->t?-1:1;
     return a->M<b->M?-1:(a->M>b->M?1:0);
-}\nstatic int add_result(Result r,double target) {
+}
+static int add_result(Result r,double target) {
     if(r.logdfr>target) return 1;
     if(nresults>=MAX_RESULTS) return 0;
     results[nresults++]=r; return 1;
