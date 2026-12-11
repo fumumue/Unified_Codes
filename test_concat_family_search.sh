@@ -35,7 +35,7 @@ printf '%s\n' "$OUT" | grep -q 'Suzuki:.*q=8, q0=2, n=q\^2=64, g=q0(q-1)=14'
 OUT=$("$BIN" --curve rs --outer-m 4 --outer-n 15 --outer-k 7 \
   --channel-p 0.01 --target-log2 -1 --goppa-m 4 --goppa-k 5 \
   --goppa-n-min 12 --goppa-n-max 12 --goppa-t-min 1 --goppa-t-max 1)
-printf '%s\n' "$OUT" | grep -q 'outer=rs'
+printf '%s\n' "$OUT" | grep -q 'curve=rs'
 printf '%s\n' "$OUT" | grep -q 'RS/GRS: GF(2\^4), n=15'
 printf '%s\n' "$OUT" | grep -q 'goppa,4,12,1,8,5,>=3,RS,rs,4,15,0,7,7,>=9'
 
