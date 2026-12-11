@@ -169,8 +169,11 @@ make concat_search-x68000 X68K_CC=m68k-unknown-elf-gcc
 
 ### 出力列
 
-- `inner_k_lower`: 内符号の次元下界。外符号記号を格納できるかの確認に使います。
+- `inner_k_lower`: 内符号の次元下界。
+- `inner_k_used`: 実際に外符号記号を格納するために使う内符号の情報ビット数（記号幅 `symbol_bits`）。元の内符号からこの次元の部分符号を選ぶ想定です。
 - `inner_d_lower`: 内符号の保証距離下界。
+- `inner_t`: 内符号の保証訂正半径 `floor((d-1)/2)`。
+- `outer_t`: 外符号の保証訂正半径 `floor((d-1)/2)`。
 - `outer_k_lower`, `outer_d_lower`: 外符号の次元・距離下界。
 - `total_bits`: 連接符号長 (n_i n_o)。
 - `message_bits`: 外符号の情報記号数 (k_o) と記号幅 (s) の積。
