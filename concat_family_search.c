@@ -134,6 +134,11 @@ static int add_result(Result r) {
 static int is_pow2(unsigned x) { return x && !(x&(x-1U)); }
 static unsigned log2u(unsigned x) { unsigned r=0; while(x>1U){x>>=1;++r;} return r; }
 static unsigned gcd_u(unsigned a,unsigned b) { while(b){unsigned t=a%b;a=b;b=t;}return a; }
+/* Serre's refinement of the Hasse-Weil upper bound for a smooth projective curve. */
+static unsigned long long serre_point_upper(unsigned q,unsigned genus) {
+    unsigned b=(unsigned)(2.0*sqrt((double)q));
+    return (unsigned long long)q+1ULL+(unsigned long long)genus*b;
+}
 
 static void usage(const char *p) {
     printf("Usage: %s --curve hermite|miura|bbgs|suzuki|rs --channel-p P [--target-log2 X | --target-log2-min L --target-log2-max U] [options]\n",p);
@@ -243,6 +248,18 @@ int main(int argc,char **argv) {
     } else { fputs("Unknown curve family.\n",stderr);return 2; }
     if(mo==0||mo>16||no==0||no>MAX_OUTER||g>=no||nmax>65536U||
        (Mmax&&Mmin>Mmax)) {fputs("Curve or parameter range invalid.\n",stderr);return 2;}
+    if(strcmp(curve,"rs")) {
+        unsigned field_size=1U<<mo;
+        unsigned long long max_points=serre_point_upper(field_size,g);
+        /* A Miura C_ab model has exactly one rational point at infinity;
+           the evaluation divisor omits it. */
+        unsigned long long max_eval=max_points-(strcmp(curve,"miura")==0?1ULL:0ULL);
+        if((unsigned long long)no>max_eval) {
+            fprintf(stderr,"Impossible evaluation-point count: n=%u exceeds the Serre upper bound %llu for GF(2^%u), genus %u%s.\n",
+                    no,max_eval,mo,g,strcmp(curve,"miura")==0?" affine points (one point at infinity omitted)":" rational points");
+            return 2;
+        }
+    }
     if(strcmp(curve,"rs")) {
         if(Mmin==0) Mmin=2U*g;
         if(Mmax==0||Mmax>=no) Mmax=no-1U;
