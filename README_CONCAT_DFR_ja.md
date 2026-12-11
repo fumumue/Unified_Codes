@@ -386,3 +386,44 @@ DFRが目標値より小さすぎる候補を除き、指定した区間内だ�
 ```
 
 `--target-log2-min` と `--target-log2-max` は両端を含む区間です。上の例では `-132 <= log2_DFR_upper <= -128` の候補だけを表示します。区間内では `-128` に近い（値が大きい）候補から並べます。従来の `--target-log2 -128` は、従来どおり `log2_DFR_upper <= -128` の上限指定として使えます。
+
+
+## パラメータを自動で探すスクリプト（RS外符号）
+
+毎回コマンドの数値を手で変える代わりに、`search_concat_auto.sh` でRS外符号の拡大体次数・符号長を順番に走査し、各組み合わせについて内符号の拡大体次数・符号長・設計パラメータ・外符号次元を探索できます。結果は一つのCSVに集約し、DFR上界が指定区間の上端に近い順に並べます。
+
+ビルドと実行：
+
+```sh
+make concat_family_search
+sh search_concat_auto.sh \
+  --channel-p 0.01 \
+  --target-min -132 --target-max -128 \
+  --outer-m-min 6 --outer-m-max 8 \
+  --outer-n-min 32 --outer-n-max 255 \
+  --inner-m-min 6 --inner-m-max 10 \
+  --inner-n-min 32 --inner-n-max 255 \
+  --inner-t-min 1 --inner-t-max 8 \
+  --max-runs 500 \
+  --output goppa_rs_auto.csv
+```
+
+この例ではBinary Goppa内符号が既定です。Alternant内符号に切り替える場合は `--inner-family alternant` を追加します。探索結果は次のように確認できます。
+
+```sh
+grep -v '^#' goppa_rs_auto.csv
+libreoffice --calc goppa_rs_auto.csv
+```
+
+主な制御項目：
+
+- `--outer-m-min/max`、`--outer-n-min/max`：RS外符号の有限体次数と符号長の範囲。
+- `--outer-n-step`：外符号長の刻み幅。既定値1なら範囲内の全長を調べます。
+- `--outer-k-min/max`：RS外符号の次元。最大値0（既定）は各符号長の (n-1) まで。
+- `--inner-m-min/max`、`--inner-n-min/max`、`--inner-t-min/max`：内符号の探索範囲。
+- `--max-runs`：外符号の ((m_o,n_o)) 組を何組まで調べるかの上限。無限実行を防ぎます。
+- `--top`：各ジョブから一時保存する候補数。最終CSVでは全ジョブの結果をDFR上界順に再整列します。
+
+**探索の限界：** このスクリプトの初版が自動走査する外符号族はRSです。各ジョブ内部にはCプログラム既定の評価回数・DPセル数・結果保存数の安全上限があります。いずれかに達したジョブがあると警告し、CSVは部分結果として出力して終了コード1を返します。その場合、完全探索とは扱わず、範囲を狭めるか、C側の安全上限を見直す必要があります。既定の `--max-runs 500` も探索対象を制限する上限であり、数学的な不存在判定ではありません。
+
+この出力が示すのは、指定した独立BSC・保証訂正半径・strict BDDモデルで計算した **DFR上界** です。実際のDFRが ([-132,-128]) の範囲にあることを証明するものではありません。また、符号の実際の生成行列や復号器は構成・実行しません。
