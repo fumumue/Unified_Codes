@@ -238,7 +238,7 @@ int main(int argc,char **argv) {
     if(!strcmp(curve,"bbgs")) printf("# BBGS: q=%u; n,g,field degree supplied; curve existence/point count not certified\n",q);
     if(!strcmp(curve,"suzuki")) { unsigned e=log2u(q),q0=1U<<((e-1U)/2U); printf("# Suzuki: y^q+y=x^q0(x^q+x), q=%u, q0=%u, n=q^2=%u, g=q0(q-1)=%u\n",q,q0,no,g); }
     if(!strcmp(curve,"rs")) printf("# RS/GRS: GF(2^%u), n=%u, k searched in [%u,%u], d=n-k+1\n",mo,no,Mmin,Mmax);
-    puts("rank,inner_family,m,n,t,k_lower,k_inner_selected,d_inner_lower,outer_family,outer_curve,outer_m,n_outer,g,M_or_k,k_outer,d_outer_lower,concat_n_bits,concat_k_selected,concat_d_lower,log2_DFR_upper,rate");
+    puts("rank,inner_family,m,n,t,k_lower,k_inner_selected,k_inner_min_required,d_inner_lower,outer_family,outer_curve,outer_m,n_outer,g,M_or_k,k_outer,d_outer_lower,concat_n_bits,concat_k_selected,concat_d_lower,log2_DFR_upper,rate");
     for(unsigned mi=mmin;mi<=mmax&&!stopped;++mi) {
         unsigned maxfield=(1U<<mi);
         unsigned ni_last=nmax<maxfield?nmax:maxfield;
@@ -252,7 +252,8 @@ int main(int argc,char **argv) {
                 ki=(unsigned long long)ni-mt;
                 di=!strcmp(inner_family,"goppa")?2U*ti+1U:ti+1U;
                 radius=(di-1U)/2U;
-                selected_k=goppa_k?goppa_k:(unsigned)ki;
+                /* Default to the smallest inner dimension that can carry one outer symbol. */
+                selected_k=goppa_k?goppa_k:mo;
                 if(selected_k>ki || selected_k<mo) continue;
                 lp=binom_tail(ni,radius,pc);
                 for(unsigned M=Mmin;M<=Mmax;++M) {
@@ -273,8 +274,8 @@ int main(int argc,char **argv) {
     if(nresults>1U) qsort(results,nresults,sizeof(results[0]),cmp_result);
     for(i=0;i<(int)nresults&&i<(int)top;++i) {
         Result *r=&results[i];
-        printf("%d,%s,%u,%u,%u,%u,%u,>=%u,%s,%s,%u,%u,%u,%u,%u,>=%u,%u,%u,%u,%.12g,%.12g\n",
-          i+1,inner_family,r->mi,r->ni,r->t,r->ki,r->ksi,r->di,strcmp(curve,"rs")?"AG":"RS",curve,r->mo,r->no,g,r->M,r->ko,r->d,
+        printf("%d,%s,%u,%u,%u,%u,%u,%u,>=%u,%s,%s,%u,%u,%u,%u,%u,>=%u,%u,%u,%u,%.12g,%.12g\n",
+          i+1,inner_family,r->mi,r->ni,r->t,r->ki,r->ksi,r->mo,r->di,strcmp(curve,"rs")?"AG":"RS",curve,r->mo,r->no,g,r->M,r->ko,r->d,
           r->ni*r->no,r->mo*r->ko,r->di*r->d,r->logdfr,
           (double)(r->mo*r->ko)/(double)(r->ni*r->no));
     }
@@ -283,7 +284,7 @@ int main(int argc,char **argv) {
     if(!nresults) puts("# no candidates met the target");
     if(!strcmp(curve,"miura")||!strcmp(curve,"bbgs"))
         puts("# NOTE: caller-supplied curve n,g/field parameters are not independently certified.");
-    puts("# DFR is a conservative BDD upper bound; requested inner dimension is met by shortening when k_inner_selected < k_lower.");
+    puts("# DFR is a conservative BDD upper bound; default inner dimension is m_outer, using a subcode (not coordinate shortening).");
     puts("# No codewords or finite-field objects are constructed; Miura/BBGS curve inputs are not independently certified.");
     return stopped?1:0;
 }
