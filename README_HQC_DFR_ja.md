@@ -20,6 +20,7 @@ HQC Specification v5.1 Section 6.1 の **Model 1** を実装しています。
 
 ```sh
 make hqc_rmrs_dfr
+make test-hqc-rmrs
 ```
 
 X68000 向け GCC（コンパイラ名は環境に合わせて変更）:
@@ -69,6 +70,7 @@ HQC-3 / HQC-5:
 | `--target-dfr BITS` | `DFR <= 2^-BITS` を要求 |
 | `--ram-kb KB` | RAM の計画上限 |
 | `--max-r R` | 探索する RM 複製数の上限（1～16） |
+| `--top N` | 条件を満たす候補を連接長順に最大 N 組表示（1～10、既定5） |
 
 探索対象は `GF(256)` 上の短縮 RS 符号で、`k1=security-bits/8`、`k1<n1<=255` とします。条件を満たす候補のうち、連接符号長 `n1*128*r` が最小（符号化率が最大）になるものを選びます。
 
