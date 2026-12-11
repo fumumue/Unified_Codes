@@ -560,7 +560,7 @@ int main(int argc,char **argv)
            top==0||omin>omax||okmin>okmax||odmin>odmax||
            omax>MAX_OUTER_N||okmax>omax||odmax>omax||
            (hps&&!hpe)||(!bsc_search&&!prob_search)) {
-            fputs("Search needs outer ranges, --target-dfr, --top >= 1, and either BSC/inner ranges or --p-error [--p-erasure].\n",stderr); usage(argv[0]); return 2;
+            fputs("Search needs outer ranges, --target-dfr/--target-log2, --top >= 1, and either BSC/inner ranges or --p-error [--p-erasure].\n",stderr); usage(argv[0]); return 2;
         }
         if(bsc_search) {
             if(pc>0.5||imin>imax||idmin>idmax||imax>MAX_INNER_N||idmax>imax) {
