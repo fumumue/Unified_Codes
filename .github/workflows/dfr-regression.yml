@@ -1,0 +1,24 @@
+name: DFR and AG concatenation regression
+
+on:
+  push:
+    branches:
+      - feature/general-concat-dfr
+  pull_request:
+    branches:
+      - feature/general-concat-dfr
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build DFR calculator and integrated code
+        run: make concat_dfr moffet
+      - name: Run DFR calculator tests
+        run: make test-concat-dfr
+      - name: Run Alternant-inner AG-outer smoke test
+        run: make test-ag-concat-alternant
