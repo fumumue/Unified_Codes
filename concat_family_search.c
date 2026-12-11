@@ -146,7 +146,7 @@ int main(int argc,char **argv) {
     const char *curve=NULL, *inner_family="goppa";
     unsigned q=0,a=0,b=0,mo=0,no=0,g=0,goppa_k=0;
     unsigned mmin=8,mmax=8,nmin=64,nmax=255,tmin=1,tmax=8;
-    unsigned Mmin=0,Mmax=0,top=10;
+    unsigned Mmin=0,Mmax=0,top=100;
     double pc=-1.0,target=0.0;
     int hpc=0,htarget=0,hmin=0,hmax=0,hm=0,hn=0,hg=0,ha=0,hb=0;
     int i,stopped=0;
