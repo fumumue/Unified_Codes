@@ -32,7 +32,10 @@ concat_dfr: concat_dfr.c
 concat_dfr-x68000: concat_dfr.c
 	$(X68K_CC) $(X68K_CFLAGS) $(X68K_LDFLAGS) -o concat_dfr_x68000 $< $(X68K_LDLIBS)
 
+test-concat-dfr: concat_dfr test_concat_dfr.sh
+	sh test_concat_dfr.sh ./concat_dfr
+
 clean:
 	rm -f moffet hqc_rmrs_dfr hqc_rmrs_dfr_x68000 concat_dfr concat_dfr_x68000
 
-.PHONY: all clean hqc_rmrs_dfr-x68000 concat_dfr-x68000
+.PHONY: all clean test-concat-dfr hqc_rmrs_dfr-x68000 concat_dfr-x68000
