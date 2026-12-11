@@ -32,6 +32,7 @@ typedef struct {
 static Result results[MAX_RESULTS];
 static unsigned nresults;
 static unsigned long tests, cells;
+static double target_min=-HUGE_VAL, target_max=0.0;
 
 static int pu(const char *s, unsigned *v) {
     char *e; unsigned long x;
@@ -87,15 +88,16 @@ static double outer_tail(unsigned n,unsigned d,double logp) {
 }
 static int cmp_result(const void *aa,const void *bb) {
     const Result *a=(const Result *)aa,*b=(const Result *)bb;
-    if(a->logdfr<b->logdfr) return -1;
-    if(a->logdfr>b->logdfr) return 1;
+    /* Closest to the upper edge of the accepted interval first. */
+    if(a->logdfr>b->logdfr) return -1;
+    if(a->logdfr<b->logdfr) return 1;
     if(a->mi!=b->mi) return a->mi<b->mi?-1:1;
     if(a->ni!=b->ni) return a->ni<b->ni?-1:1;
     if(a->t!=b->t) return a->t<b->t?-1:1;
     return a->M<b->M?-1:(a->M>b->M?1:0);
 }
-static int add_result(Result r,double target) {
-    if(r.logdfr>target) return 1;
+static int add_result(Result r) {
+    if(r.logdfr<target_min || r.logdfr>target_max) return 1;
     if(nresults>=MAX_RESULTS) return 0;
     results[nresults++]=r; return 1;
 }
@@ -114,7 +116,7 @@ static void usage(const char *p) {
     puts("  Miura: --a A --b B --outer-m M --outer-n N; BBGS: --q Q --outer-m M --outer-n N --outer-g G");
     puts("  RS: --outer-m M --outer-n N (<=2^M-1); --outer-k-min/max K (or --outer-k K)");
     puts("  AG: --outer-M-min/max M; all modes accept --top N");
-    puts("Target may be a negative log2 value, e.g. -128, or 2^-128.");
+    puts("Use --target-log2 X for an upper bound, or --target-log2-min L --target-log2-max U for an inclusive interval.");
     puts("Output is CSV. No finite-field curve or code is constructed.");
 }
 int main(int argc,char **argv) {
@@ -123,7 +125,7 @@ int main(int argc,char **argv) {
     unsigned mmin=8,mmax=8,nmin=64,nmax=255,tmin=1,tmax=8;
     unsigned Mmin=0,Mmax=0,top=100;
     double pc=-1.0,target=0.0;
-    int hpc=0,htarget=0,hm=0,hn=0,hg=0,ha=0,hb=0;
+    int hpc=0,htarget=0,hmin=0,hmax=0,hm=0,hn=0,hg=0,ha=0,hb=0;
     int i,stopped=0;
     for(i=1;i<argc;++i) {
 #define UOPT(S,V,F) if(!strcmp(argv[i],S)&&i+1<argc){F=pu(argv[++i],&V);if(!F)return 2;}
@@ -136,7 +138,9 @@ int main(int argc,char **argv) {
         else if(!strcmp(argv[i],"--outer-k-min")&&i+1<argc) { if(!pu(argv[++i],&Mmin)) return 2; }
         else if(!strcmp(argv[i],"--outer-k-max")&&i+1<argc) { if(!pu(argv[++i],&Mmax)) return 2; }
         else if(!strcmp(argv[i],"--channel-p")&&i+1<argc){if(!pd(argv[++i],&pc))return 2;hpc=1;}
-        else if(!strcmp(argv[i],"--target-log2")&&i+1<argc) { const char *s=argv[++i]; if(!strncmp(s,"2^-",3)){double z;if(!pd(s+3,&z)||z<0)return 2;target=-z;}else if(!pd(s,&target)||target>0)return 2;htarget=1; }
+        else if(!strcmp(argv[i],"--target-log2")&&i+1<argc) { const char *s=argv[++i]; if(!strncmp(s,"2^-",3)){double z;if(!pd(s+3,&z)||z<0)return 2;target=-z;}else if(!pd(s,&target)||target>0)return 2;htarget=1;target_max=target; }
+        else if(!strcmp(argv[i],"--target-log2-min")&&i+1<argc) { if(!pd(argv[++i],&target_min)||target_min>0)return 2;hmin=1; }
+        else if(!strcmp(argv[i],"--target-log2-max")&&i+1<argc) { if(!pd(argv[++i],&target_max)||target_max>0)return 2;hmax=1; }
         else UOPT("--q",q,hm)
         else UOPT("--a",a,ha)
         else UOPT("--b",b,hb)
@@ -155,10 +159,12 @@ int main(int argc,char **argv) {
         else {fprintf(stderr,"Unknown option: %s\n",argv[i]);usage(argv[0]);return 2;}
 #undef UOPT
     }
-    if(!curve||!hpc||!htarget||pc<0.0||pc>0.5||mmin<2||mmin>mmax||mmax>16||
-       nmin<2||nmin>nmax||tmin<1||tmin>tmax||top==0) {
+    if(!curve||!hpc||(!htarget&&!(hmin&&hmax))||pc<0.0||pc>0.5||mmin<2||mmin>mmax||mmax>16||
+       nmin<2||nmin>nmax||tmin<1||tmin>tmax||top==0||target_min>target_max|| (hmin&&!hmax&&!htarget) || (hmax&&!hmin&&!htarget)) {
         fputs("Invalid or missing required parameters.\n",stderr);usage(argv[0]);return 2;
     }
+    if(!hmin) target_min=-HUGE_VAL;
+    if(!hmax && htarget) target_max=target;
     if(strcmp(inner_family,"goppa") && strcmp(inner_family,"alternant")) { fputs("Inner family must be goppa or alternant.\n",stderr); return 2; }
     if(!strcmp(curve,"rs")) {
         if(!mo || !no || mo>16 || no>((1U<<mo)-1U)) { fputs("RS requires --outer-m (1..16), --outer-n <= 2^m-1.\n",stderr); return 2; }
@@ -201,6 +207,7 @@ int main(int argc,char **argv) {
     if(Mmin>Mmax) {fputs("No valid AG divisor degree range.\n",stderr);return 2;}
 
     printf("# model=%s-inner+%s-outer, curve=%s, field=GF(2^%u), n_outer=%u, genus=%u\n",inner_family,strcmp(curve,"rs")?"AG":"RS",curve,mo,no,g);
+    printf("# accepted_log2_DFR_interval=[%.12g, %.12g]\n",target_min,target_max);
     if(!strcmp(curve,"hermite")) printf("# Hermite: y^%u+y=x^%u, q=%u, n=q^3, g=q(q-1)/2\n",q,q+1U,q);
     if(!strcmp(curve,"miura")) printf("# Miura C_ab: a=%u,b=%u; g=(a-1)(b-1)/2; n and field degree supplied\n",a,b);
     if(!strcmp(curve,"bbgs")) printf("# BBGS: q=%u; n,g,field degree supplied; curve existence/point count not certified\n",q);
@@ -233,7 +240,7 @@ int main(int argc,char **argv) {
                     ++tests; cells+=(unsigned long)no*d;
                     r.mi=mi;r.ni=ni;r.t=ti;r.ki=(unsigned)ki;r.ksi=selected_k;r.di=di;r.radius=radius;r.mo=mo;r.no=no;
                     r.M=M;r.ko=ko;r.d=d;r.logdfr=outer_tail(no,d,lp);
-                    if(!add_result(r,target)){stopped=1;break;}
+                    if(!add_result(r)){stopped=1;break;}
                 }
             }
         }
