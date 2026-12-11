@@ -347,7 +347,7 @@ static int run_search_alternant_ag(unsigned imin,unsigned imax,
     unsigned mi,ni,ti,M,shown;
     int stopped=0;
     unsigned long long kinner;
-    if(Mmin==0) Mmin=2U*genus+((genus==0)?1U:0U);
+    if(Mmin==0) Mmin=(genus==0)?1U:(2U*genus-1U);
     if(Mmax==0 || Mmax>=outer_n) Mmax=outer_n-1U;
     if(imin<1 || imax>12 || imin>imax || nmin<2 || nmin>nmax ||
        tmin<1 || tmin>tmax || outer_m<1 || outer_m>12 ||
@@ -362,7 +362,7 @@ static int run_search_alternant_ag(unsigned imin,unsigned imax,
         unsigned field_max=(1U<<mi)-1U;
         unsigned nlast=nmax<field_max?nmax:field_max;
         for(ni=nmin;ni<=nlast && !stopped;++ni) {
-            for(ti=tmin;ti<=tmax && 2U*ti<ni && !stopped;++ti) {
+            for(ti=tmin;ti<=tmax && ti<=(ni-1U)/2U && !stopped;++ti) {
                 kinner=(unsigned long long)ni-
                        2ULL*(unsigned long long)mi*(unsigned long long)ti;
                 if(kinner < outer_m) continue;
@@ -372,7 +372,8 @@ static int run_search_alternant_ag(unsigned imin,unsigned imax,
                         unsigned ok=M+1U-genus;
                         unsigned od=M-2U*genus+2U;
                         double ld;
-                        if(ok==0 || od==0 || od>outer_n-ok+1U) continue;
+                        if(ok==0 || ok>outer_n || od==0 ||
+                           od>outer_n-ok+1U) continue;
                         if(search_tests>=MAX_SEARCH_TESTS ||
                            (unsigned long)outer_n*(unsigned long)od >
                            MAX_SEARCH_CELLS-search_cells) {
@@ -454,6 +455,13 @@ static void usage(const char *p)
          "\n  --inner-n-min N --inner-n-max N --inner-d-min D --inner-d-max D"
          "\n  --outer-n-min N --outer-n-max N --outer-k-min K --outer-k-max K"
          "\n  --outer-d-min D --outer-d-max D [--top N]"
+         "\n  Family-aware first search (Alternant inner + AG outer):"
+         "\n  --inner-family alternant --outer-family ag --target-dfr 2^-128"
+         "\n  --channel-p P --inner-m-min M --inner-m-max M"
+         "\n  --inner-n-min N --inner-n-max N --inner-t-min T --inner-t-max T"
+         "\n  --outer-ag-curve NAME --outer-ag-m M --outer-ag-n N --outer-ag-g G"
+         "\n  [--outer-ag-M-min M --outer-ag-M-max M]"
+         "\n  AG n and g must be taken from an independently verified curve."
          "\n  P may be written as 1e-20 or 2^-128."
          "\nExamples:"
          "\n  concat_dfr --outer-n 100 --outer-k 80 --outer-d 21"
@@ -469,10 +477,12 @@ int main(int argc,char **argv)
     unsigned on=0,ok=0,od=0,in=0,id=0,t,dmin=0;
     unsigned imin=0,imax=0,idmin=0,idmax=0,omin=0,omax=0;
     unsigned okmin=0,okmax=0,odmin=0,odmax=0,top=50;
+    unsigned immin=0,immax=0,itmin=0,itmax=0,outer_m=0,ag_n=0,ag_g=0,ag_Mmin=0,ag_Mmax=0;
+    int hag_n=0,hag_g=0;
     double pe=-1.0,ps=0.0,pc=-1.0,li=0.0,ld,lpe,lps,target=0.0;
     int hon=0,hok=0,hod=0,hin=0,hid=0,hpc=0,hpe=0,hps=0;
     int search=0,htarget=0;
-    const char *weight_file=NULL;
+    const char *weight_file=NULL,*inner_family=NULL,*outer_family=NULL,*ag_curve="user-supplied";
     int i,cm,wm,dm;
     for(i=1;i<argc;++i) {
         if(!strcmp(argv[i],"--help")||!strcmp(argv[i],"-h")) { usage(argv[0]); return 0; }
@@ -488,9 +498,21 @@ int main(int argc,char **argv)
         else POPT("--p-erasure",hps,ps)
         else if(!strcmp(argv[i],"--inner-weight-file")&&i+1<argc) { weight_file=argv[++i]; if(!*weight_file)return 2; }
         else if(!strcmp(argv[i],"--search")) search=1;
+        else if(!strcmp(argv[i],"--inner-family")&&i+1<argc) inner_family=argv[++i];
+        else if(!strcmp(argv[i],"--outer-family")&&i+1<argc) outer_family=argv[++i];
+        else if(!strcmp(argv[i],"--outer-ag-curve")&&i+1<argc) ag_curve=argv[++i];
         else if(!strcmp(argv[i],"--target-dfr")&&i+1<argc) { htarget=parse_target_log2(argv[++i],&target); if(!htarget)return 2; }
 #define SOPT(name,var) else if(!strcmp(argv[i],name)&&i+1<argc){if(!pu(argv[++i],&var))return 2;}
         SOPT("--inner-n-min",imin)
+        SOPT("--inner-m-min",immin)
+        SOPT("--inner-m-max",immax)
+        SOPT("--inner-t-min",itmin)
+        SOPT("--inner-t-max",itmax)
+        SOPT("--outer-ag-m",outer_m)
+        SOPT("--outer-ag-n",ag_n)
+        SOPT("--outer-ag-g",ag_g)
+        SOPT("--outer-ag-M-min",ag_Mmin)
+        SOPT("--outer-ag-M-max",ag_Mmax)
         SOPT("--inner-n-max",imax)
         SOPT("--inner-d-min",idmin)
         SOPT("--inner-d-max",idmax)
@@ -502,15 +524,36 @@ int main(int argc,char **argv)
         SOPT("--outer-d-max",odmax)
         SOPT("--top",top)
 #undef SOPT
+        if(!strcmp(argv[i-1],"--outer-ag-n")) hag_n=1;
+        if(!strcmp(argv[i-1],"--outer-ag-g")) hag_g=1;
         else { fprintf(stderr,"Unknown/incomplete option: %s\n",argv[i]); usage(argv[0]); return 2; }
 #undef UOPT
 #undef POPT
     }
     if(search) {
+        int family_search=(inner_family!=NULL || outer_family!=NULL);
         int bsc_search=hpc&&imin&&imax&&idmin&&idmax&&
                        !hpe&&!hps&&!weight_file;
         int prob_search=hpe&&!hpc&&!imin&&!imax&&!idmin&&!idmax&&
                         !weight_file&&pe+ps<=1.0;
+        if(family_search) {
+            if(!htarget || !inner_family || strcmp(inner_family,"alternant") ||
+               !outer_family || strcmp(outer_family,"ag") || !hpc ||
+               !immin || !immax || !itmin || !itmax || !outer_m ||
+               !hag_n || !hag_g || hpe || hps || weight_file ||
+               imin || imax || idmin || idmax || omin || omax ||
+               okmin || okmax || odmin || odmax || top==0) {
+                fputs("Family search currently requires --inner-family alternant --outer-family ag, --channel-p, inner m/t ranges, and --outer-ag-m/n/g.\n",stderr);
+                usage(argv[0]); return 2;
+            }
+            if(immin>immax || itmin>itmax || immax>12 || outer_m>12 ||
+               ag_n>MAX_OUTER_N || pc>0.5) {
+                fputs("Invalid alternant/AG family-search ranges.\n",stderr); return 2;
+            }
+            return run_search_alternant_ag(immin,immax,imin,imax,itmin,itmax,
+                                            outer_m,ag_n,ag_g,ag_Mmin,ag_Mmax,
+                                            pc,target,top);
+        }
         if(!htarget||!omin||!omax||!okmin||!okmax||!odmin||!odmax||
            top==0||omin>omax||okmin>okmax||odmin>odmax||
            omax>MAX_OUTER_N||okmax>omax||odmax>omax||
