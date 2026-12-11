@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-BIN=\${1:-./concat_dfr}
+BIN=${1:-./concat_dfr}
 OUT=$("$BIN" --outer-n 1 --outer-k 1 --outer-d 1 \
     --inner-n 3 --inner-d 3 --channel-p 0.01)
 printf '%s\n' "$OUT" | grep -q 'log2(DFR)=-11.7124'
