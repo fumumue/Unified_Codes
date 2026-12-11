@@ -542,7 +542,7 @@ int main(int argc,char **argv)
                !outer_family || strcmp(outer_family,"ag") || !hpc ||
                !immin || !immax || !itmin || !itmax || !outer_m ||
                !hag_n || !hag_g || hpe || hps || weight_file ||
-               imin || imax || idmin || idmax || omin || omax ||
+               idmin || idmax || omin || omax ||
                okmin || okmax || odmin || odmax || (top_set && top==0)) {
                 fputs("Family search currently requires --inner-family alternant --outer-family ag, --channel-p, inner m/t ranges, and --outer-ag-m/n/g.\n",stderr);
                 usage(argv[0]); return 2;
