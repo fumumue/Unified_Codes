@@ -60,19 +60,44 @@ static double log_choose(unsigned n, unsigned k)
     return (lgamma((double)n+1.0)-lgamma((double)k+1.0)
           -lgamma((double)(n-k)+1.0))/LN2;
 }
-/* P[Binomial(n,p) > t], in log2 domain. */
-static double binom_tail(unsigned n, unsigned t, double p)
+/* All strict-BDD binomial tails P[X>t], t=0..n, in O(n). */
+static void binom_tails(unsigned n,double logp,double *tails)
 {
+    double *prob,lp,lq,sum=-HUGE_VAL;
     unsigned j;
-    double lp,lq,term,sum=-HUGE_VAL;
+    prob=(double *)malloc(((size_t)n+1U)*sizeof(double));
+    if(!prob) {
+        for(j=0;j<=n;++j) tails[j]=NAN;
+        return;
+    }
+    if(logp==-HUGE_VAL) {
+        for(j=0;j<=n;++j) prob[j]=(j==0U)?0.0:-HUGE_VAL;
+    } else {
+        lp=logp;
+        lq=(logp < -1070.0)?0.0:log1p(-exp2(logp))/LN2;
+        prob[0]=(double)n*lq;
+        for(j=0;j<n;++j)
+            prob[j+1U]=prob[j]+log((double)(n-j)/(double)(j+1U))/LN2+lp-lq;
+    }
+    tails[n]=-HUGE_VAL;
+    for(j=n;j>0U;--j) {
+        sum=ladd(sum,prob[j]);
+        tails[j-1U]=sum>0.0?0.0:sum;
+    }
+    free(prob);
+}
+/* Single inner-code tail, also used for the reported inner bound. */
+static double binom_tail(unsigned n,unsigned t,double p)
+{
+    double *v,answer;
     if(t>=n||p==0.0) return -HUGE_VAL;
     if(p>=1.0) return 0.0;
-    lp=log2(p); lq=log2(1.0-p);
-    for(j=t+1U;j<=n;++j) {
-        term=log_choose(n,j)+(double)j*lp+(double)(n-j)*lq;
-        sum=ladd(sum,term);
-    }
-    return sum>0.0?0.0:sum;
+    v=(double *)malloc(((size_t)n+1U)*sizeof(double));
+    if(!v) return NAN;
+    binom_tails(n,log2(p),v);
+    answer=v[t];
+    free(v);
+    return answer;
 }
 static int add_inner(Inner *a,unsigned *count,const char *name,
                      unsigned n,unsigned k,unsigned d,unsigned m,unsigned order,
@@ -85,10 +110,6 @@ static int add_inner(Inner *a,unsigned *count,const char *name,
     x->n=n;x->k=k;x->d=d;x->m=m;x->order=order;
     x->log_fail=binom_tail(n,(d-1U)/2U,p);
     return 1;
-}
-static unsigned gcd_u(unsigned a,unsigned b)
-{
-    while(b){unsigned t=a%b;a=b;b=t;} return a;
 }
 static void keep_candidate(Candidate *best,unsigned *count,unsigned top,
                            const Candidate *c)
@@ -128,18 +149,21 @@ int main(int argc,char **argv)
     int a;
     for(a=1;a<argc;++a) {
         if(!strcmp(argv[a],"--help")||!strcmp(argv[a],"-h")){usage(argv[0]);return 0;}
-#define UOPT(opt,var) if(!strcmp(argv[a],opt)&&a+1<argc){if(!parse_u(argv[++a],&var))return 2;}
-#define DOPT(opt,var) if(!strcmp(argv[a],opt)&&a+1<argc){if(!parse_d(argv[++a],&var))return 2;}
-        DOPT("--channel-p",p)
-        DOPT("--rate-min",rmin)
-        DOPT("--rate-max",rmax)
-        UOPT("--target-dfr",target)
-        UOPT("--top",top)
-        else if(!strcmp(argv[a],"--inner-family")&&a+1<argc) ifam=argv[++a];
-        else if(!strcmp(argv[a],"--outer-family")&&a+1<argc) ofam=argv[++a];
-        else {fprintf(stderr,"Unknown/incomplete option: %s\n",argv[a]);return 2;}
-#undef UOPT
-#undef DOPT
+if(!strcmp(argv[a],"--channel-p")&&a+1<argc) {
+            if(!parse_d(argv[++a],&p)) return 2;
+        } else if(!strcmp(argv[a],"--rate-min")&&a+1<argc) {
+            if(!parse_d(argv[++a],&rmin)) return 2;
+        } else if(!strcmp(argv[a],"--rate-max")&&a+1<argc) {
+            if(!parse_d(argv[++a],&rmax)) return 2;
+        } else if(!strcmp(argv[a],"--target-dfr")&&a+1<argc) {
+            if(!parse_u(argv[++a],&target)) return 2;
+        } else if(!strcmp(argv[a],"--top")&&a+1<argc) {
+            if(!parse_u(argv[++a],&top)) return 2;
+        } else if(!strcmp(argv[a],"--inner-family")&&a+1<argc) {
+            ifam=argv[++a];
+        } else if(!strcmp(argv[a],"--outer-family")&&a+1<argc) {
+            ofam=argv[++a];
+        } else {fprintf(stderr,"Unknown/incomplete option: %s\n",argv[a]);return 2;}
     }
     if(!(p>0.0&&p<0.5)||target==0||target>10000||rmin<0.0||
        rmax>1.0||rmin>rmax||top==0||top>MAX_KEEP||
@@ -181,14 +205,19 @@ int main(int argc,char **argv)
     for(i=0;i<ni_count;++i) {
         const Inner *in=&ins[i];
         unsigned s;
+        double *outer_tails;
         if(in->log_fail>-(double)target) continue;
         /* RS over GF(2^s), s=2..8, shortened length <= 2^s-1. */
         if(!strcmp(ofam,"all")||!strcmp(ofam,"rs")) for(s=2;s<=8;++s) {
             unsigned no,ko,maxn=(1U<<s)-1U;
             if(in->k<s) continue;
-            for(no=2;no<=maxn;++no) for(ko=1;ko<no;++ko) {
+            for(no=2;no<=maxn;++no) {
+                outer_tails=(double *)malloc(((size_t)no+1U)*sizeof(double));
+                if(!outer_tails) { fputs("Out of memory in RS search.\\n",stderr); return 1; }
+                binom_tails(no,in->log_fail,outer_tails);
+                for(ko=1;ko<no;++ko) {
                 unsigned d=no-ko+1U,t=(d-1U)/2U;
-                double ld=binom_tail(no,t,exp2(in->log_fail));
+                double ld=outer_tails[t];
                 double rate=(double)in->k*(double)s/((double)in->n*(double)no);
                 Candidate c;
                 if(rate<rmin||rate>rmax||ld>-(double)target) continue;
@@ -198,6 +227,8 @@ int main(int argc,char **argv)
                 c.ni=in->n;c.ki=in->k;c.di=in->d;c.im=in->m;c.ip=in->order;
                 c.no=no;c.ko=ko;c.do_=d;c.symbits=s;c.rate=rate;c.logdfr=ld;
                 keep_candidate(best,&count,top,&c);
+                }
+                free(outer_tails);
             }
         }
         /* Hermitian curve over GF(q^2), q=2,4,8. */
@@ -207,9 +238,12 @@ int main(int argc,char **argv)
                 unsigned no=q*q*q,g=q*(q-1U)/2U,symbits=2U*(unsigned)(q==2?1:q==4?2:3);
                 unsigned deg;
                 if(in->k<symbits) continue;
+                outer_tails=(double *)malloc(((size_t)no+1U)*sizeof(double));
+                if(!outer_tails) { fputs("Out of memory in Hermitian search.\\n",stderr); return 1; }
+                binom_tails(no,in->log_fail,outer_tails);
                 for(deg=2U*g-1U;deg<no;++deg) {
                     unsigned ko=deg+1U-g,d=no-deg,t=(d-1U)/2U;
-                    double ld=binom_tail(no,t,exp2(in->log_fail));
+                    double ld=outer_tails[t];
                     double rate=(double)in->k*(double)symbits/((double)in->n*(double)no);
                     Candidate c;
                     if(ko==0||rate<rmin||rate>rmax||ld>-(double)target) continue;
@@ -220,6 +254,7 @@ int main(int argc,char **argv)
                     c.no=no;c.ko=ko;c.do_=d;c.symbits=symbits;c.rate=rate;c.logdfr=ld;
                     keep_candidate(best,&count,top,&c);
                 }
+                free(outer_tails);
             }
         }
     }
