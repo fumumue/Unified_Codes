@@ -113,14 +113,14 @@ int main(int argc,char **argv) {
     unsigned mmin=8,mmax=8,nmin=64,nmax=255,tmin=1,tmax=8;
     unsigned Mmin=0,Mmax=0,top=100;
     double pc=-1.0,target=0.0;
-    int hpc=0,ht=0,hm=0,hn=0,hg=0,ha=0,hb=0;
+    int hpc=0,htarget=0,hm=0,hn=0,hg=0,ha=0,hb=0;
     int i,stopped=0;
     for(i=1;i<argc;++i) {
 #define UOPT(S,V,F) if(!strcmp(argv[i],S)&&i+1<argc){F=pu(argv[++i],&V);if(!F)return 2;}
         if(!strcmp(argv[i],"--help")||!strcmp(argv[i],"-h")){usage(argv[0]);return 0;}
         else if(!strcmp(argv[i],"--curve")&&i+1<argc) curve=argv[++i];
-        else UOPT("--channel-p",pc,hpc)
-        else if(!strcmp(argv[i],"--target-log2")&&i+1<argc) { const char *s=argv[++i]; if(!strncmp(s,"2^-",3)){double z;if(!pd(s+3,&z)||z<0)return 2;target=-z;}else if(!pd(s,&target)||target>0)return 2;ht=1; }
+        else if(!strcmp(argv[i],"--channel-p")&&i+1<argc){if(!pd(argv[++i],&pc))return 2;hpc=1;}
+        else if(!strcmp(argv[i],"--target-log2")&&i+1<argc) { const char *s=argv[++i]; if(!strncmp(s,"2^-",3)){double z;if(!pd(s+3,&z)||z<0)return 2;target=-z;}else if(!pd(s,&target)||target>0)return 2;htarget=1; }
         else UOPT("--q",q,hm)
         else UOPT("--a",a,ha)
         else UOPT("--b",b,hb)
@@ -131,15 +131,15 @@ int main(int argc,char **argv) {
         else UOPT("--goppa-m-max",mmax,hm)
         else UOPT("--goppa-n-min",nmin,hn)
         else UOPT("--goppa-n-max",nmax,hn)
-        else UOPT("--goppa-t-min",tmin,ht)
-        else UOPT("--goppa-t-max",tmax,ht)
+        else UOPT("--goppa-t-min",tmin,hm)
+        else UOPT("--goppa-t-max",tmax,hm)
         else UOPT("--outer-M-min",Mmin,hm)
         else UOPT("--outer-M-max",Mmax,hm)
         else UOPT("--top",top,hm)
         else {fprintf(stderr,"Unknown option: %s\n",argv[i]);usage(argv[0]);return 2;}
 #undef UOPT
     }
-    if(!curve||!hpc||!ht||pc<0.0||pc>0.5||mmin<2||mmin>mmax||mmax>16||
+    if(!curve||!hpc||!htarget||pc<0.0||pc>0.5||mmin<2||mmin>mmax||mmax>16||
        nmin<2||nmin>nmax||tmin<1||tmin>tmax||top==0) {
         fputs("Invalid or missing required parameters.\n",stderr);usage(argv[0]);return 2;
     }
