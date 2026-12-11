@@ -110,7 +110,10 @@ while [ "$om" -le "$OMAX" ]; do
     kmax=$KMAX
     [ "$kmax" -gt 0 ] || kmax=$((on - 1))
     [ "$kmax" -lt "$on" ] || kmax=$((on - 1))
-    [ "$KMIN" -le "$kmax" ] || continue
+    if [ "$KMIN" -gt "$kmax" ]; then
+      on=$((on + NSTEP))
+      continue
+    fi
     runs=$((runs + 1))
     echo "[$runs/$MAX_RUNS] RS GF(2^$om), n=$on" >&2
     if "$BIN" --curve rs --outer-m "$om" --outer-n "$on" \
@@ -140,6 +143,11 @@ done
   echo "# automatic bounded search: inner=$FAMILY, RS outer"
   echo "# outer_m=$OMIN..$OMAX, outer_n=$NMIN..$NMAX step $NSTEP, jobs=$runs/$MAX_RUNS"
   echo "# accepted_log2_DFR_upper_interval=[$LO,$HI], channel_p=$P"
+  if [ "$partial" -eq 1 ]; then
+    echo "# search_status=PARTIAL (one or more safety limits or max-runs reached)"
+  else
+    echo "# search_status=COMPLETED_WITHIN_CONFIGURED_RANGES"
+  fi
   echo "$HEADER"
   if [ -s "$TMP.raw" ]; then
     sort -t, -k20,20nr -k17,17n "$TMP.raw" > "$TMP.sorted"
