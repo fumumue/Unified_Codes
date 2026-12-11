@@ -10,6 +10,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <math.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -142,6 +143,119 @@ static double outer_log2(unsigned n, unsigned d, double lpe, double lps)
     }
     free(a); free(b); return fail;
 }
+
+typedef struct {
+    unsigned in, id, on, ok, od;
+    double logd;
+} Candidate;
+
+#define MAX_SEARCH_TESTS 1000000UL
+#define MAX_SEARCH_CELLS 100000000UL
+#define MAX_SEARCH_RESULTS 100000UL
+static unsigned long search_tests, search_cells;
+static Candidate *search_results;
+static size_t search_count, search_cap;
+
+static int cmp_candidate(const void *aa, const void *bb)
+{
+    const Candidate *a=(const Candidate *)aa, *b=(const Candidate *)bb;
+    if(a->logd < b->logd) return -1;
+    if(a->logd > b->logd) return 1;
+    if(a->in != b->in) return a->in < b->in ? -1 : 1;
+    if(a->on != b->on) return a->on < b->on ? -1 : 1;
+    return 0;
+}
+
+static int add_candidate(unsigned in,unsigned id,unsigned on,unsigned ok,
+                         unsigned od,double logd,double target)
+{
+    Candidate *q;
+    if(logd > target) return 1;
+    if(search_count >= MAX_SEARCH_RESULTS) return 0;
+    if(search_count == search_cap) {
+        size_t nc=search_cap ? search_cap*2U : 256U;
+        if(nc > MAX_SEARCH_RESULTS) nc=MAX_SEARCH_RESULTS;
+        q=(Candidate *)realloc(search_results,nc*sizeof(*q));
+        if(!q) return 0;
+        search_results=q; search_cap=nc;
+    }
+    search_results[search_count].in=in;
+    search_results[search_count].id=id;
+    search_results[search_count].on=on;
+    search_results[search_count].ok=ok;
+    search_results[search_count].od=od;
+    search_results[search_count].logd=logd;
+    ++search_count;
+    return 1;
+}
+
+static int run_search(unsigned imin,unsigned imax,unsigned idmin,unsigned idmax,
+                      unsigned omin,unsigned omax,unsigned okmin,unsigned okmax,
+                      unsigned odmin,unsigned odmax,double pc,double target,
+                      unsigned top)
+{
+    unsigned in,id,on,ok,od,shown;
+    int stopped=0;
+    for(in=imin;in<=imax && !stopped;++in) {
+        for(id=idmin;id<=idmax && id<=in && !stopped;++id) {
+            double li=binom_tail_log2(in,(id-1U)/2U,pc);
+            for(on=omin;on<=omax && !stopped;++on) {
+                for(ok=okmin;ok<=okmax && ok<=on && !stopped;++ok) {
+                    unsigned maxd=on-ok+1U;
+                    unsigned last=odmax<maxd?odmax:maxd;
+                    for(od=odmin;od<=last;++od) {
+                        double ld;
+                        if(search_tests >= MAX_SEARCH_TESTS ||
+                           (unsigned long)on*(unsigned long)od >
+                           MAX_SEARCH_CELLS-search_cells) { stopped=1; break; }
+                        ++search_tests;
+                        search_cells += (unsigned long)on*(unsigned long)od;
+                        ld=outer_log2(on,od,li,-HUGE_VAL);
+                        if(isnan(ld) || !add_candidate(in,id,on,ok,od,ld,target)) {
+                            stopped=1; break;
+                        }
+                    }
+                }
+            }
+        }
+        if(in==UINT_MAX) break;
+    }
+    if(search_count>1)
+        qsort(search_results,search_count,sizeof(*search_results),cmp_candidate);
+    printf("Search model: BSC + inner strict BDD upper bound + outer strict BDD.\n");
+    printf("Target: log2(DFR) <= %.12g; tested=%lu; DP cells=%lu\n",
+           target,search_tests,search_cells);
+    puts("NOTE: n,k,d tuples are abstract candidates. The program does not prove that a code with each tuple exists.");
+    puts("rank  inner(n,d)  outer(n,k,d)  log2(DFR upper bound)");
+    shown=0;
+    for(size_t j=0;j<search_count && shown<top;++j) {
+        Candidate *c=&search_results[j];
+        printf("%4u  (%u,%u)      (%u,%u,%u)   %.12g\n",
+               shown+1U,c->in,c->id,c->on,c->ok,c->od,c->logd);
+        ++shown;
+    }
+    if(search_count==0) puts("No candidates met the target within the requested ranges.");
+    else printf("Candidates meeting target: %lu (displayed %u)\n",
+                (unsigned long)search_count,shown);
+    if(stopped) puts("Search stopped at the safety limit; narrow the parameter ranges to complete the search.");
+    free(search_results); search_results=NULL; search_count=search_cap=0;
+    return stopped ? 1 : 0;
+}
+
+static int parse_target_log2(const char *s,double *v)
+{
+    char *e;
+    double x;
+    if(!strncmp(s,"2^-",3)) {
+        errno=0; x=strtod(s+3,&e);
+        if(errno || e==s+3 || *e || !(x>=0.0) || !isfinite(x)) return 0;
+        *v=-x; return 1;
+    }
+    errno=0; x=strtod(s,&e);
+    if(errno || e==s || *e || !(x>0.0 && x<=1.0) || !isfinite(x)) return 0;
+    *v=log(x)/LN2; return 1;
+}
+
 static void usage(const char *p)
 {
     printf("Usage: %s --outer-n N --outer-k K --outer-d D [inner model]\n",p);
@@ -152,21 +266,32 @@ static void usage(const char *p)
          "\n      iid probabilities that one inner block becomes an error/erasure."
          "\n  --inner-n N --inner-d D --channel-p P"
          "\n      BSC plus inner bounded-distance decoder, radius floor((D-1)/2)."
-         "\n      All patterns beyond the guaranteed radius count as errors."
+         "\n      All patterns beyond the guaranteed radius count as failures."
          "\n  --inner-n N --inner-weight-file FILE --channel-p P"
          "\n      Binary linear-code weight enumerator; ML pairwise union bound."
+         "\n\nParameter search (BSC + inner BDD upper bound):"
+         "\n  --search --target-dfr P --channel-p P"
+         "\n  --inner-n-min N --inner-n-max N --inner-d-min D --inner-d-max D"
+         "\n  --outer-n-min N --outer-n-max N --outer-k-min K --outer-k-max K"
+         "\n  --outer-d-min D --outer-d-max D [--top N]"
+         "\n  P may be written as 1e-20 or 2^-128."
          "\nExamples:"
          "\n  concat_dfr --outer-n 100 --outer-k 80 --outer-d 21"
          "\n    --p-error 1e-5 --p-erasure 2e-6"
          "\n  concat_dfr --outer-n 100 --outer-k 80 --outer-d 21"
          "\n    --inner-n 63 --inner-d 11 --channel-p 0.01"
-         "\nOutput includes log2(DFR); this avoids underflow for tiny probabilities.");
+         "\nOutput includes log2(DFR); this avoids underflow for tiny probabilities."
+         "\nSearch tuples are abstract: existence of a code with the requested n,k,d must be verified separately.");
 }
+
 int main(int argc,char **argv)
 {
     unsigned on=0,ok=0,od=0,in=0,id=0,t,dmin=0;
-    double pe=-1.0,ps=0.0,pc=-1.0,li=0.0,ld,lpe,lps;
+    unsigned imin=0,imax=0,idmin=0,idmax=0,omin=0,omax=0;
+    unsigned okmin=0,okmax=0,odmin=0,odmax=0,top=50;
+    double pe=-1.0,ps=0.0,pc=-1.0,li=0.0,ld,lpe,lps,target=0.0;
     int hon=0,hok=0,hod=0,hin=0,hid=0,hpc=0,hpe=0,hps=0;
+    int search=0,htarget=0;
     const char *weight_file=NULL;
     int i,cm,wm,dm;
     for(i=1;i<argc;++i) {
@@ -182,9 +307,35 @@ int main(int argc,char **argv)
         else POPT("--p-error",hpe,pe)
         else POPT("--p-erasure",hps,ps)
         else if(!strcmp(argv[i],"--inner-weight-file")&&i+1<argc) { weight_file=argv[++i]; if(!*weight_file)return 2; }
+        else if(!strcmp(argv[i],"--search")) search=1;
+        else if(!strcmp(argv[i],"--target-dfr")&&i+1<argc) { htarget=parse_target_log2(argv[++i],&target); if(!htarget)return 2; }
+#define SOPT(name,var) else if(!strcmp(argv[i],name)&&i+1<argc){if(!pu(argv[++i],&var))return 2;}
+        SOPT("--inner-n-min",imin)
+        SOPT("--inner-n-max",imax)
+        SOPT("--inner-d-min",idmin)
+        SOPT("--inner-d-max",idmax)
+        SOPT("--outer-n-min",omin)
+        SOPT("--outer-n-max",omax)
+        SOPT("--outer-k-min",okmin)
+        SOPT("--outer-k-max",okmax)
+        SOPT("--outer-d-min",odmin)
+        SOPT("--outer-d-max",odmax)
+        SOPT("--top",top)
+#undef SOPT
         else { fprintf(stderr,"Unknown/incomplete option: %s\n",argv[i]); usage(argv[0]); return 2; }
 #undef UOPT
 #undef POPT
+    }
+    if(search) {
+        if(!htarget||!hpc||!imin||!imax||!idmin||!idmax||!omin||!omax||
+           !okmin||!okmax||!odmin||!odmax||top==0||pc>0.5||
+           imin>imax||idmin>idmax||omin>omax||okmin>okmax||odmin>odmax||
+           imax>MAX_INNER_N||omax>MAX_OUTER_N||okmax>omax||
+           odmax>omax||idmax>imax) {
+            fputs("Search requires valid complete parameter ranges, --channel-p <= 0.5, --target-dfr, and --top >= 1.\n",stderr); usage(argv[0]); return 2;
+        }
+        return run_search(imin,imax,idmin,idmax,omin,omax,okmin,okmax,
+                          odmin,odmax,pc,target,top);
     }
     if(!hon||!hok||!hod||on==0||on>MAX_OUTER_N||ok==0||ok>on||
        od==0||od>on||od>on-ok+1U||on>MAX_DP_CELLS/od) {
