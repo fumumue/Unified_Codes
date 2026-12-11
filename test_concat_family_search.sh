@@ -1,5 +1,5 @@
 #!/bin/sh
-set -eu
+set -eux
 BIN=${1:-./concat_family_search}
 
 # Hermite curve, Binary Goppa inner.
