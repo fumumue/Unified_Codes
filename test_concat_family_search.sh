@@ -7,7 +7,7 @@ OUT=$("$BIN" --curve hermite --q 2 --channel-p 0.01 --target-log2-min -1000 --ta
   --goppa-m 3 --goppa-k 3 --goppa-n-min 7 --goppa-n-max 7 \
   --goppa-t-min 1 --goppa-t-max 1 --outer-M-min 2 --outer-M-max 3)
 printf '%s\n' "$OUT" | grep -q 'accepted_log2_DFR_interval=\\[-1000, 0\\]'\nprintf '%s\n' "$OUT" | grep -q 'curve=hermite'
-printf '%s\n' "$OUT" | grep -q 'goppa,3,7,1,4,3,>=3,AG,hermite,2,8,1'
+printf '%s\n' "$OUT" | grep -q 'goppa,3,7,1,4,3,2,>=3,AG,hermite,2,8,1'
 
 # Miura C_ab profile.
 OUT=$("$BIN" --curve miura --a 2 --b 3 --outer-m 3 --outer-n 10 \
@@ -37,13 +37,13 @@ OUT=$("$BIN" --curve rs --outer-m 4 --outer-n 15 --outer-k 7 \
   --goppa-n-min 12 --goppa-n-max 12 --goppa-t-min 1 --goppa-t-max 1)
 printf '%s\n' "$OUT" | grep -q 'curve=rs'
 printf '%s\n' "$OUT" | grep -q 'RS/GRS: GF(2\^4), n=15'
-printf '%s\n' "$OUT" | grep -q 'goppa,4,12,1,8,5,>=3,RS,rs,4,15,0,7,7,>=9'
+printf '%s\n' "$OUT" | grep -q 'goppa,4,12,1,8,5,4,>=3,RS,rs,4,15,0,7,7,>=9'
 
 # Alternant inner + RS outer.
 OUT=$("$BIN" --inner-family alternant --curve rs --outer-m 3 --outer-n 7 \
   --outer-k 4 --channel-p 0.01 --target-log2 -1 --goppa-m 4 \
   --goppa-n-min 12 --goppa-n-max 12 --goppa-t-min 2 --goppa-t-max 2)
-printf '%s\n' "$OUT" | grep -q 'alternant,4,12,2,4,4,>=3,RS,rs,3,7,0,4,4,>=4'
+printf '%s\n' "$OUT" | grep -q 'alternant,4,12,2,4,4,3,>=3,RS,rs,3,7,0,4,4,>=4'
 
 
 # RM(1,5) inner [32,6,16] + BBGS outer over GF(64).
@@ -51,19 +51,19 @@ OUT=$("$BIN" --inner-family rm --rm-m 5 --rm-r 1 \
   --curve bbgs --q 4 --outer-m 6 --outer-n 1009 --outer-g 123 \
   --channel-p 0.01 --target-log2 -128 --outer-M-min 246 --outer-M-max 246)
 printf '%s\\n' "$OUT" | grep -q 'model=rm-inner+AG-outer'
-printf '%s\\n' "$OUT" | grep -q 'rm,5,32,1,6,6,>=6,AG,bbgs,6,1009,123'
+printf '%s\\n' "$OUT" | grep -q 'rm,5,32,1,6,6,6,>=16,AG,bbgs,6,1009,123'
 printf '%s\\n' "$OUT" | grep -q 'RM inner: exact parameters'
 
 # RM inner with the other requested one-point AG families.
 OUT=$("$BIN" --inner-family rm --rm-m 2 --rm-r 1 --curve hermite --q 2 \
   --channel-p 0.01 --target-log2 -1 --outer-M-min 2 --outer-M-max 2)
-printf '%s\\n' "$OUT" | grep -q 'rm,2,4,1,3,2,>=2,AG,hermite,2,8,1'
+printf '%s\\n' "$OUT" | grep -q 'rm,2,4,1,3,2,2,>=2,AG,hermite,2,8,1'
 OUT=$("$BIN" --inner-family rm --rm-m 3 --rm-r 1 --curve suzuki --q 8 \
   --channel-p 0.01 --target-log2 -1 --outer-M-min 28 --outer-M-max 28)
-printf '%s\\n' "$OUT" | grep -q 'rm,3,8,1,4,3,>=4,AG,suzuki,3,64,14'
+printf '%s\\n' "$OUT" | grep -q 'rm,3,8,1,4,3,3,>=4,AG,suzuki,3,64,14'
 OUT=$("$BIN" --inner-family rm --rm-m 5 --rm-r 1 --curve miura --a 3 --b 4 \
   --outer-m 6 --outer-n 96 --channel-p 0.01 --target-log2 -1 \
   --outer-M-min 6 --outer-M-max 6)
-printf '%s\\n' "$OUT" | grep -q 'rm,5,32,1,6,6,>=6,AG,miura,6,96,3'
+printf '%s\\n' "$OUT" | grep -q 'rm,5,32,1,6,6,6,>=16,AG,miura,6,96,3'
 
 echo "concat family DFR tests: PASS"
