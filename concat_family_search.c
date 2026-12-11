@@ -191,7 +191,7 @@ int main(int argc,char **argv) {
                 unsigned long long mt=(unsigned long long)mi*ti;
                 unsigned long long ki;
                 double lp;
-                if(mt>=ni) continue;
+                if(mt>=ni || ni>(1U<<mi)-(unsigned)ti) continue;
                 ki=(unsigned long long)ni-mt;
                 if(ki<mo) continue;
                 lp=binom_tail(ni,ti,pc);
