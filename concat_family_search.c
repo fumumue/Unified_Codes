@@ -251,7 +251,7 @@ int main(int argc,char **argv) {
 
     printf("# model=%s-inner+%s-outer, curve=%s, field=GF(2^%u), n_outer=%u, genus=%u\n",inner_family,strcmp(curve,"rs")?"AG":"RS",curve,mo,no,g);
     printf("# accepted_log2_DFR_interval=[%.12g, %.12g]\n",target_min,target_max);
-    printf("# accepted_concat_rate_interval=[%.12g, %.12g]\\n",rate_min,rate_max);
+    printf("# accepted_concat_rate_interval=[%.12g, %.12g]\n",rate_min,rate_max);
     if(!strcmp(curve,"hermite")) printf("# Hermite: y^%u+y=x^%u, q=%u, n=q^3, g=q(q-1)/2\n",q,q+1U,q);
     if(!strcmp(curve,"miura")) printf("# Miura C_ab: a=%u,b=%u; g=(a-1)(b-1)/2; n and field degree supplied\n",a,b);
     if(!strcmp(curve,"bbgs")) printf("# BBGS: q=%u; n,g,field degree supplied; curve existence/point count not certified\n",q);
