@@ -193,3 +193,31 @@ make concat_search-x68000 X68K_CC=m68k-unknown-elf-gcc
 - したがって、結果は指定した確率モデルに対する理論上界です。暗号安全性や実装時の性能を保証するものではありません。
 
 この探索は候補の絞り込み用です。採用候補については、次段階で有限体・符号の具体的構成、実際の復号器、メモリ量、実行時間を個別に検証してください。
+
+
+## 符号族アダプターによる連接DFR逆探索
+
+`concat_family_search` は、既知の距離・次元下界を持つ符号族をアダプターとして列挙します。現時点の対応範囲は次のとおりです。
+
+- 内符号：Binary Goppa、Binary Alternant、Reed--Muller RM(r,m)
+- 外符号：短縮RS、Hermite、Miura C_{a,b}、BBGS、Suzuki の一点AG符号
+
+任意の符号族を無条件に扱うものではありません。各アダプターは、その符号族に対して証明済みの距離・次元下界を入力し、内符号の保証訂正半径外をすべてブロック失敗と数える保守的なDFR上界を使います。Miura/BBGSは曲線の存在・非特異性・有理点数を別途確認する必要があります。
+
+ビルド・回帰テスト：
+
+```sh
+make concat_family_search
+make test-family-dfr
+```
+
+例（RM(1,5) 内符号と BBGS 外符号）：
+
+```sh
+./concat_family_search --inner-family rm --rm-m 5 --rm-r 1 \
+  --curve bbgs --q 4 --outer-m 6 --outer-n 1009 --outer-g 123 \
+  --channel-p 0.01 --target-log2 -128 \
+  --outer-M-min 246 --outer-M-max 300 --sort rate --top 20
+```
+
+AGのRiemann--Roch次元式 k=M+1-g を使うため、探索では M>=2g-1 を強制します。DFRは独立な内符号ブロック誤りとstrict BDDのモデルに対する上界であり、実測値や暗号安全性の証明ではありません。
