@@ -208,7 +208,7 @@ int main(int argc,char **argv)
     printf("Model: iid BSC(p=%.9g), inner/outer strict BDD, independent blocks\n",p);
     printf("Requirement: log2(DFR) <= -%u; rate in [%.6g, %.6g]\n",target,rmin,rmax);
     printf("Inner families: %s; outer families: %s; inner candidates: %u\n",ifam,ofam,ni_count);
-    puts("rank,inner_family,inner_n,inner_k_lower,inner_d_lower,inner_m,inner_order,outer_family,outer_n,outer_k_lower,outer_d_lower,symbol_bits,total_bits,message_bits,rate,log2_inner_fail,log2_DFR");
+    puts("rank,inner_family,inner_n,inner_k_lower,inner_k_used,inner_d_lower,inner_t,inner_m,inner_order,outer_family,outer_n,outer_k_lower,outer_d_lower,outer_t,symbol_bits,total_bits,message_bits,rate,log2_inner_fail,log2_DFR");
 
     for(i=0;i<ni_count;++i) {
         const Inner *in=&ins[i];
@@ -287,9 +287,9 @@ int main(int argc,char **argv)
     }
     for(i=0;i<count;++i) {
         const Candidate *c=&best[i];
-        printf("%u,%s,%u,%u,%u,%u,%u,%s,%u,%u,%u,%u,%u,%u,%.9g,%.9f,%.9f\n",
-          i+1,c->inner,c->ni,c->ki,c->di,c->im,c->ip,c->outer,c->no,c->ko,c->do_,
-          c->symbits,c->ni*c->no,c->ko*c->symbits,c->rate,
+        printf("%u,%s,%u,%u,%u,%u,%u,%u,%u,%s,%u,%u,%u,%u,%u,%u,%u,%.9g,%.9f,%.9f\n",
+          i+1,c->inner,c->ni,c->ki,c->symbits,c->di,(c->di-1U)/2U,c->im,c->ip,c->outer,c->no,c->ko,c->do_,
+          (c->do_-1U)/2U,c->symbits,c->ni*c->no,c->ko*c->symbits,c->rate,
           binom_tail(c->ni,(c->di-1U)/2U,p),c->logdfr);
     }
     printf("Displayed %u candidate(s), sorted by rate descending.\n",count);
