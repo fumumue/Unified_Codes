@@ -15,7 +15,7 @@ CFLAGS += -fopenmp
 LDFLAGS += -fopenmp
 endif
 
-all: moffet hqc_rmrs_dfr concat_dfr concat_search
+all: moffet hqc_rmrs_dfr concat_dfr concat_search concat_family_search
 
 moffet: moffet_hu_complete_integrated.c
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LDLIBS)
@@ -47,6 +47,13 @@ test-concat-search: concat_search
 	@echo "Concatenated-code reverse-search smoke test: PASS"
 
 clean:
-	rm -f moffet hqc_rmrs_dfr hqc_rmrs_dfr_x68000 concat_dfr concat_dfr_x68000 concat_search concat_search_x68000
+	rm -f moffet hqc_rmrs_dfr hqc_rmrs_dfr_x68000 concat_dfr concat_dfr_x68000 concat_search concat_family_search concat_search_x68000
 
-.PHONY: all clean test-hqc-rmrs test-concat-search hqc_rmrs_dfr-x68000 concat_dfr-x68000 concat_search-x68000
+.PHONY: test-family-dfr all clean test-hqc-rmrs test-concat-search hqc_rmrs_dfr-x68000 concat_dfr-x68000 concat_search-x68000
+
+concat_family_search: concat_family_search.c
+	$(CC) -O2 -std=c99 -Wall -Wextra -pedantic $(LDFLAGS) -o $@ $< $(LDLIBS)
+
+test-family-dfr: concat_family_search test_concat_family_search.sh
+	sh test_concat_family_search.sh ./concat_family_search
+
