@@ -353,7 +353,8 @@ static int run_search_alternant_ag(unsigned imin,unsigned imax,
     if(imin<1 || imax>12 || imin>imax || imin!=outer_m ||
        imax!=outer_m || nmin<2 || nmin>nmax ||
        tmin<1 || tmin>tmax || outer_m<1 || outer_m>12 ||
-       outer_n<1 || outer_n>MAX_OUTER_N || Mmin>Mmax ||
+       outer_n<1 || outer_n>MAX_OUTER_N || genus>outer_n/2U ||
+       Mmin<(genus==0?1U:2U*genus) || Mmin>Mmax ||
        Mmin>=outer_n || pc>0.5) {
         fputs("Invalid alternant/AG search ranges. Require inner m=1..12, "
               "outer m=1..12, and valid positive lengths/t.\n",stderr);
