@@ -1,0 +1,24 @@
+name: HQC RMRS candidate regression
+
+on:
+  push:
+    branches: [feature/dfr-reverse-design]
+    paths:
+      - "hqc_rmrs_dfr.c"
+      - "Makefile"
+      - ".github/workflows/hqc-rmrs-candidates.yml"
+  pull_request:
+    paths:
+      - "hqc_rmrs_dfr.c"
+      - "Makefile"
+      - ".github/workflows/hqc-rmrs-candidates.yml"
+
+jobs:
+  hqc-rmrs-top-five:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build HQC RMRS calculator
+        run: make hqc_rmrs_dfr
+      - name: Verify five candidates are emitted
+        run: make test-hqc-rmrs
