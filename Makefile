@@ -15,7 +15,7 @@ CFLAGS += -fopenmp
 LDFLAGS += -fopenmp
 endif
 
-all: moffet hqc_rmrs_dfr concat_dfr concat_family_search
+all: moffet hqc_rmrs_dfr concat_dfr concat_family_search miura_c34_verify
 
 moffet: moffet_hu_complete_integrated.c
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LDLIBS)
@@ -32,6 +32,9 @@ concat_dfr: concat_dfr.c
 concat_family_search: concat_family_search.c
 	$(CC) -O2 -std=c99 -Wall -Wextra $(LDFLAGS) -o $@ $< $(LDLIBS)
 
+miura_c34_verify: miura_c34_verify.c
+	$(CC) -O2 -std=c99 -Wall -Wextra $(LDFLAGS) -o $@ $<
+
 concat_family_search-x68000: concat_family_search.c
 	$(X68K_CC) $(X68K_CFLAGS) $(X68K_LDFLAGS) -o concat_family_search_x68000 $< $(X68K_LDLIBS)
 
@@ -44,6 +47,9 @@ test-concat-dfr: concat_dfr test_concat_dfr.sh
 test-family-dfr: concat_family_search test_concat_family_search.sh
 	sh test_concat_family_search.sh ./concat_family_search
 
+test-miura-c34: miura_c34_verify test_miura_c34_verify.sh
+	sh test_miura_c34_verify.sh ./miura_c34_verify
+
 test-auto-family-dfr: concat_family_search search_concat_auto.sh test_search_concat_auto.sh
 	sh test_search_concat_auto.sh ./concat_family_search
 
@@ -54,6 +60,6 @@ test-ag-concat-alternant: moffet test_ag_concat_alternant.sh
 	sh test_ag_concat_alternant.sh ./moffet
 
 clean:
-	rm -f moffet hqc_rmrs_dfr hqc_rmrs_dfr_x68000 concat_dfr concat_dfr_x68000 concat_family_search concat_family_search_x68000
+	rm -f moffet hqc_rmrs_dfr hqc_rmrs_dfr_x68000 concat_dfr concat_dfr_x68000 concat_family_search concat_family_search_x68000 miura_c34_verify
 
-.PHONY: all clean test-concat-dfr test-hqc-rmrs-dfr test-ag-concat-alternant test-family-dfr test-auto-family-dfr hqc_rmrs_dfr-x68000 concat_dfr-x68000 concat_family_search-x68000
+.PHONY: all clean test-concat-dfr test-hqc-rmrs-dfr test-ag-concat-alternant test-family-dfr test-miura-c34 test-auto-family-dfr hqc_rmrs_dfr-x68000 concat_dfr-x68000 concat_family_search-x68000
