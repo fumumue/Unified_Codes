@@ -100,8 +100,9 @@ static int cmp_result(const void *aa,const void *bb) {
         double rb=result_rate(b);
         if(ra>rb) return -1;
         if(ra<rb) return 1;
-        if(a->logdfr>b->logdfr) return -1;
-        if(a->logdfr<b->logdfr) return 1;
+        /* For equal rates, prefer the smaller DFR (more negative log2). */
+        if(a->logdfr<b->logdfr) return -1;
+        if(a->logdfr>b->logdfr) return 1;
     } else {
         /* Closest to the upper edge of the accepted DFR interval first. */
         if(a->logdfr>b->logdfr) return -1;
