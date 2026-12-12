@@ -29,6 +29,10 @@ for w in 1 5 10; do
 done
 check "誤り 10 個 / 設計 t=12" "ag --curve hermitian --m 6 --M 12 --errors 10 --ecp-t 12 -ecp | grep -q '^# ECP  10 of 10 .*OK'"
 check "設計値を超える誤り(11個)は OK と表示しない" "! ag --curve hermitian --m 6 --M 12 --errors 11 --ecp-t 10 -ecp | grep -q '^# ECP  11 of 11 .*OK'"
+dt() { ag --curve hermitian --m 6 --M 12 --errors "$1" -ecp | grep -o 'designed for t = [0-9]*'; }
+check "--ecp-t 省略時の設計値は、実際の誤りの個数(3個と11個)で変わらない" "[ \"\$(dt 3)\" = \"\$(dt 11)\" ] && [ -n \"\$(dt 3)\" ]"
+check "--ecp-t 省略時、設計値の範囲内(誤り 11 個)は復号できる" "ag --curve hermitian --m 6 --M 12 --errors 11 -ecp | grep -q '^# ECP  11 of 11 .*OK'"
+check "--ecp-t 省略時、設計値(t=12)を超える誤り(13個)は OK と表示しない" "! ag --curve hermitian --m 6 --M 12 --errors 13 -ecp | grep -q '^# ECP  13 of 13 .*OK'"
 
 echo "[3] -codeword: 本物の符号語を足して受信語を密にしても、復号結果が変わらない"
 for c in "--curve hermitian --m 6 --errors 10 --M 40" "--curve klein --m 3 --errors 2" "--curve bbgs --m 6 --errors 40"; do

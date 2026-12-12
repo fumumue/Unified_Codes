@@ -5994,7 +5994,7 @@ static void usage(void) {
       "edge, #k: orbit)\n"
       "  -fr -bms -vote   one-point decoders to run (default: all)\n"
       "  -ecp             independent Error-Correcting-Pair decoder (one-point AG)\n"
-      "  --ecp-t T        designed capability t of the ECP decoder (default: --errors). The\n"
+      "  --ecp-t T        designed capability t of the ECP decoder (default: the code's maximum certified t, independent of --errors). The\n"
       "                   decoder is NOT told how many errors occurred; any weight <= T works\n"
       "  -codeword        add a random nonzero codeword to the received word (one-point\n"
       "                   FR/BMS/VOTE/FR-VOTE/ECP), so that the received word is dense instead\n"
@@ -7071,6 +7071,20 @@ static int ecp_support_search(int n,int k,const fe *G,const fe *y,
     if(*tries>100000UL) return 0;
   }
   return 0;
+}
+
+/* --ecp-t を省略したときの設計値。実際の誤りの個数は使わず、符号(n, M, g)だけで
+ * 決まる、ECP が保証できる最大の t を返す。ecp_ag_decode の条件
+ *   a = t+g,  M+a < n,  n-M-a > t   すなわち   2t < n-M-g
+ * を満たす最大の t は (n-M-g-1)/2。さらに補助空間 A=L(aP) の基底は M_EXT=M+g
+ * までしか作られないので a=t+g <= M_EXT、すなわち t <= M_EXT-g でも抑える。 */
+static int ecp_default_t(int n, int M, int g) {
+  int t = (n - M - g - 1) / 2;
+  if (n - M - g - 1 < 0) t = 0;
+  if (M_EXT > 0 && t > M_EXT - g) t = M_EXT - g;
+  if (t > MAXT) t = MAXT;
+  if (t < 0) t = 0;
+  return t;
 }
 
 static int ecp_ag_decode(int n, int M, int g, int t, const fe *received,
@@ -8250,9 +8264,11 @@ int noize_run(int argc, char **argv) {
   if (concat_inner)
     printf("# one-point AG/Goppa outer setup: M = %d, g = %d\n", M, GENUS);
   else if (run_ecp)
-    printf("# one-point code: M = %d, g = %d, ECP designed for t = %d "
+    printf("# one-point code: M = %d, g = %d, ECP designed for t = %d%s "
            "(the decoder is not told how many errors occurred)\n",
-           M, GENUS, ecp_t_req > 0 ? ecp_t_req : NUM_ERRORS);
+           M, GENUS,
+           ecp_t_req > 0 ? ecp_t_req : ecp_default_t(npts, M, GENUS),
+           ecp_t_req > 0 ? "" : " (code maximum; --ecp-t not given)");
   else
     printf("# one-point code: M = %d, g = %d, basic algorithm t <= %d, with "
            "majority voting t <= %d\n",
@@ -8619,7 +8635,7 @@ int noize_run(int argc, char **argv) {
     if (run_ecp) {
       int ep[MAXT], en=0; fe ev[MAXT];
       double te=now();
-      int ecp_t = ecp_t_req > 0 ? ecp_t_req : NUM_ERRORS; /* 設計上の最大 t */
+      int ecp_t = ecp_t_req > 0 ? ecp_t_req : ecp_default_t(npts, M, GENUS); /* 設計上の最大 t。実際の誤りの個数は使わない */
       okecp=ecp_ag_decode(npts,M,GENUS,ecp_t,recv,ep,ev,&en);
       int same=0;
       if (okecp) for (int q=0;q<en;q++) for (int e=0;e<NUM_ERRORS;e++)
