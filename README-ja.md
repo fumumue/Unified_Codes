@@ -1,3 +1,9 @@
+# ブランチ内ドキュメント
+
+このブランチの連接符号DFR計算器・符号族別探索・HQC-RMRS比較・Miura点数検査の目的と使い方は、[README_GENERAL_CONCAT_DFR_GPT_ja.md](README_GENERAL_CONCAT_DFR_GPT_ja.md) を参照してください。
+
+---
+
 # moffet: Laurent 展開チェック追加版
 
 ## ビルド
