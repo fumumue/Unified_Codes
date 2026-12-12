@@ -71,11 +71,10 @@ tests/no_oracle_check.sh ./unified_codes
 ### 2.3 組み込み領域のホストテスト
 
 ```sh
-make -C embedded clean check
-make -C embedded check-port
+make -C embedded clean check-all
 ```
 
-`check` は有限体モジュールのテスト、`check-port` は POSIX アダプターのスモークテストです。後者は POSIX ホスト用であり、X68000 の実機テストではありません。
+`check-all` は有限体モジュールと POSIX アダプターのホストテストを続けて実行します。個別に実行する場合は `check-gf` と `check-port` を指定できます。POSIX アダプターのテストはホスト用であり、X68000 の実機テストではありません。
 
 有限体テーブルの最大次数を下げた構成例：
 
