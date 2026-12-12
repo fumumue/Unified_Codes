@@ -34,3 +34,8 @@ jobs:
 
       - name: Build main decoder with host GCC
         run: make -C embedded host
+
+      # This checks the UC_X68000 conditional code on the host compiler.
+      # It is not a 68000 cross-compile and does not validate the target ABI.
+      - name: Compile UC_X68000 conditional path with host GCC
+        run: gcc -O2 -std=gnu99 -Wall -Wextra -Wno-unknown-pragmas -DUC_X68000 -DMAXB=4096 -DMAXT=256 -DMAXGENUS=4096 -c unified_codes.c -o /tmp/unified_codes_x68000_compat.o
