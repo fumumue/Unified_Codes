@@ -148,6 +148,10 @@ POSIX clock_gettime(), and supplies local ISO C implementations for the
 strdup() and strtok_r() functions used by its command-line parser. The clock()
 result measures processor time rather than monotonic wall-clock time.
 
+The FR SIMD implementation is compiled only on x86-64 GCC/Clang builds. Other
+architectures, including Motorola 68000, use the scalar finite-field update
+path; no x86 intrinsic is required by the 68000 build.
+
 The POSIX adapter remains host-only. This change does not yet provide a
 Human68k console adapter, device drivers, or an RTOS scheduler integration.
 
