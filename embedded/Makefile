@@ -27,9 +27,12 @@ HOST_BIN = $(BUILD_DIR)/unified_codes_host
 X68K_BIN = $(BUILD_DIR)/unified_codes_x68000
 X68K_OBJ = $(BUILD_DIR)/unified_codes_x68000.o
 
-.PHONY: all check check-gf check-port host x68000 x68000-obj clean
+.PHONY: all check check-all check-gf check-port host x68000 x68000-obj clean
 
 all: $(GF_TEST_BIN)
+
+# Run every host-side embedded-port test (GF core + POSIX adapter).
+check-all: check-gf check-port
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
