@@ -44,7 +44,7 @@ cross-toolchain or RTOS as officially supported.
 ## Build policy
 
 - Plain hand-written GNU Makefile; no Autoconf or Automake.
-- The standalone finite-field module uses conservative C syntax. The full unified decoder uses GNU C99 features.
+- The finite-field module and its test are currently built with GNU C99 flags in the supplied Makefile. The full unified decoder also uses GNU C99 features; this is not a C89-only project.
 - Use the X68000 GCC executable by overriding `CC` on the make command line.
 - The POSIX adapter is only a host-development aid; it is not the X68000 port.
 - No claim of X68000 hardware testing is made until an actual target build and
@@ -99,12 +99,22 @@ With a normal host GCC:
 make clean check
 ```
 
-The default `all` target builds only the C89 finite-field test. The POSIX
-smoke test is optional:
+The default `all` target builds the finite-field test executable. To run both
+host-side tests (finite-field arithmetic and the POSIX adapter) in one step:
 
 ```sh
+make clean check-all
+```
+
+The individual test targets remain available:
+
+```sh
+make check-gf
 make check-port
 ```
+
+`check-all` is a host-side test target; it does not compile or execute the
+X68000 application.
 
 ## X68000 toolchain
 
@@ -148,8 +158,8 @@ compilable building block, not a completed X68000 decoder or RTOS port.
 
 ## Next steps
 
-1. Build and run the GF test with host GCC.
-2. Build the same test with the installed X68000 GCC.
+1. Run `make clean check-all` with host GCC to test the GF module and POSIX adapter.
+2. Build the GF test with the installed X68000 GCC.
 3. Record target ABI, integer sizes, memory map, and runtime constraints.
 4. Add a platform adapter for the selected X68000 environment/RTOS.
 5. Migrate the original decoder's GF operations to this context API.
