@@ -74,7 +74,7 @@ tests/no_oracle_check.sh ./unified_codes
 make -C embedded clean check-all
 ```
 
-`check-all` は有限体モジュールと POSIX アダプターのホストテストを続けて実行します。個別に実行する場合は `check-gf` と `check-port` を指定できます。POSIX アダプターのテストはホスト用であり、X68000 の実機テストではありません。
+`check-all` は有限体モジュールと POSIX アダプターのホストテストを続けて実行します。個別に実行する場合は `check-gf` と `check-port` を指定できます。GitHub Actions の [X68000 port host checks](.github/workflows/x68000-host-check.yml) でも、この2つのテストとメインプログラムのホストGCCビルドを実行します。POSIX アダプターのテストとCIのビルドはホスト用であり、X68000 の実機テストではありません。
 
 有限体テーブルの最大次数を下げた構成例：
 
