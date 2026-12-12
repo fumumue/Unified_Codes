@@ -1,0 +1,36 @@
+name: X68000 port host checks
+
+on:
+  push:
+    branches:
+      - X68000-no-oracle
+    paths:
+      - "embedded/**"
+      - "unified_codes.c"
+      - ".github/workflows/x68000-host-check.yml"
+  pull_request:
+    paths:
+      - "embedded/**"
+      - "unified_codes.c"
+      - ".github/workflows/x68000-host-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Show compiler
+        run: gcc --version
+
+      - name: Run embedded host tests
+        run: make -C embedded clean check-all
+
+      - name: Build main decoder with host GCC
+        run: make -C embedded host
