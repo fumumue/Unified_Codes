@@ -12,7 +12,7 @@ CPPFLAGS = -Icore -Iport
 CFLAGS = -O2 -std=gnu99 -Wall -Wextra -Wno-unknown-pragmas
 # Initial bounded profile; adjust after measuring the actual X68000 RAM map.
 X68K_CPPFLAGS = -DMAXB=4096 -DMAXT=256 -DMAXGENUS=4096
-X68K_CFLAGS = -O2 -std=gnu99 -Wall -Wextra -Wno-unknown-pragmas -DUC_X68000
+X68K_CFLAGS = -m68000 -O2 -std=gnu99 -Wall -Wextra -Wno-unknown-pragmas -DUC_X68000
 LDLIBS = -lm
 
 BUILD_DIR = build
