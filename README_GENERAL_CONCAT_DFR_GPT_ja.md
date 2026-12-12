@@ -131,6 +131,12 @@ make concat_dfr-x68000 \
   --channel-p 0.01
 ```
 
+### 4.4 concat_dfr内のAlternant×AGアダプター
+
+`concat_dfr` にもfamily-aware探索の初期アダプターがあります。これは `--inner-family alternant --outer-family ag` を指定する経路で、`concat_family_search` とは別の実装です。
+
+このアダプターは内符号に (k_i\ge n_i-2m_it)、(d_i\ge2t+1) を採用し、外符号に入力済みの曲線データと一点AG設計値を使います。現行の `concat_family_search` のAlternantプロファイルは (k_i\ge n_i-m_it)、(d_i\ge t+1) です。**同じ「Alternant」という名前でも採用する下界が異なるため、両方の結果を同一条件として直接比較しないでください。** どの実装経路・数式を使ったかを実験記録に残してください。
+
 ### 4.3 抽象パラメータ探索
 
 `--search` で内外符号の ((n,k,d)) 範囲を列挙できます。
@@ -401,6 +407,10 @@ make test-ag-concat-alternant
 テストスクリプトは、DFR計算、Hermite/Miura/BBGS/Suzuki/RSの入力経路、Goppa/Alternant/RM内符号、Miura点数上界の拒否動作、RM-RS基準行、Alternant×AGのスモークテストなどを確認します。
 
 このREADME作成時点ではソースコード・テストスクリプト・Makefileを読んでテスト項目を整理しています。ここに列挙したテストをこの文書作成のために実行した、または全件PASSしたという意味ではありません。実行結果は利用者の環境で上記コマンドを実行して確認してください。
+
+## CIワークフローについて
+
+`.github/workflows/dfr-regression.yml` は、ビルドとDFR/AG連接回帰テストを実行するワークフローです。ただし、確認したファイルではpush/pull_requestの対象ブランチが `feature/general-concat-dfr` に限定されています。したがって、**このREADMEの対象である `feature/general-concat-dfr-GPT` へのpushだけでは、このワークフローが自動起動する設定になっていません。** GPTブランチ上でCIを有効にしたい場合は、workflowのbranches設定を見直してください。
 
 ## 9. DFR値を解釈するときの共通注意
 
