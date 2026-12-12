@@ -114,7 +114,10 @@ make check-port
 ```
 
 `check-all` is a host-side test target; it does not compile or execute the
-X68000 application.
+X68000 application. The GitHub Actions workflow
+[`.github/workflows/x68000-host-check.yml`](../.github/workflows/x68000-host-check.yml)
+runs `check-all` and then builds the main decoder with host GCC. It does not
+perform a 68000 cross-build.
 
 ## X68000 toolchain
 
