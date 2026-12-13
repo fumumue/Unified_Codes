@@ -28,7 +28,7 @@ jobs:
         run: make test-hqc-rmrs-dfr
       - name: Run RMRS-baseline inverse-search smoke test
         run: make test-rmrs-reverse-search
-      - name: Compare all HQC levels with the common BDD model
+      - name: Compare all HQC levels with HQC Model-1 bounds
         run: make test-hqc-levels-reverse-search
       - name: Run Alternant-inner AG-outer smoke test
         run: make test-ag-concat-alternant
