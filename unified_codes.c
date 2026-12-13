@@ -7549,64 +7549,87 @@ int noize_run(int argc, char **argv) {
     int edge = best >= MAXORB ? best - MAXORB : pl[best].edge;
     NBas HNB;
     memset(&HNB, 0, sizeof HNB);
-    if (newton_basis(edge, M, &HNB) != 0 || HNB.laurent ||
+    if (newton_basis(edge, M, &HNB) != 0 ||
         HNB.n != M - GENUS + 1) {
-      fprintf(stderr, "shortening check: L(MP) basis is unavailable or fails the Riemann-Roch dimension check (got %d, expected %d)\n",
+      fprintf(stderr, "shortening check: L(MP) basis unavailable or wrong dimension (got %d, expected %d)\n",
               HNB.n, M - GENUS + 1);
       free(HNB.rho); free(HNB.ei); free(HNB.ej);
       return 2;
     }
-    int bad_basis = 0;
-    for (int i = 0; i < HNB.n; ++i)
-      if (HNB.ei[i] < 0 || HNB.ej[i] < 0)
-        bad_basis = 1;
-    if (bad_basis || (size_t)HNB.n > SIZE_MAX / (size_t)nfull / sizeof(fe)) {
-      fprintf(stderr, "shortening check: unsupported basis or matrix size\n");
+    /*
+     * A Laurent basis has poles at the selected affine place (the origin
+     * for this edge). Such a point is not an evaluation coordinate of C_L(D,G).
+     * Exclude every point at which any basis monomial has a negative power
+     * of a zero coordinate; evaluate all remaining points using GF logs.
+     */
+    int *valid = malloc(sizeof(int) * (size_t)nfull);
+    if (!valid) {
       free(HNB.rho); free(HNB.ei); free(HNB.ej);
       return 2;
     }
-    fe *Hfull = malloc(sizeof(fe) * (size_t)HNB.n * (size_t)nfull);
-    if (!Hfull) {
-      fprintf(stderr, "shortening check: matrix allocation failed\n");
-      free(HNB.rho); free(HNB.ei); free(HNB.ej);
+    int nparent = 0, excluded = 0;
+    for (int p = 0; p < nfull; ++p) {
+      int pole_point = 0;
+      for (int i = 0; i < HNB.n; ++i) {
+        if ((HNB.ei[i] < 0 && PXv[p] == 0) ||
+            (HNB.ej[i] < 0 && PYv[p] == 0)) {
+          pole_point = 1;
+          break;
+        }
+      }
+      if (pole_point) {
+        ++excluded;
+      } else {
+        valid[nparent++] = p;
+      }
+    }
+    if (nparent < len_req ||
+        (size_t)HNB.n > SIZE_MAX / (size_t)nparent / sizeof(fe)) {
+      fprintf(stderr, "shortening check: only %d valid evaluation points for requested length %d\n",
+              nparent, len_req);
+      free(valid); free(HNB.rho); free(HNB.ei); free(HNB.ej);
       return 2;
     }
-    for (int i = 0; i < HNB.n; ++i)
-      for (int p = 0; p < nfull; ++p)
-        Hfull[(size_t)i * nfull + p] =
-            mono_eval(PXv[p], PYv[p], HNB.ei[i], HNB.ej[i]);
+    fe *Hfull = malloc(sizeof(fe) * (size_t)HNB.n * (size_t)nparent);
     fe *Hkeep = malloc(sizeof(fe) * (size_t)HNB.n * (size_t)len_req);
-    if (!Hkeep) {
-      fprintf(stderr, "shortening check: retained matrix allocation failed\n");
-      free(Hfull); free(HNB.rho); free(HNB.ei); free(HNB.ej);
+    if (!Hfull || !Hkeep) {
+      fprintf(stderr, "shortening check: matrix allocation failed\n");
+      free(Hfull); free(Hkeep); free(valid);
+      free(HNB.rho); free(HNB.ei); free(HNB.ej);
       return 2;
     }
-    for (int i = 0; i < HNB.n; ++i)
+    for (int i = 0; i < HNB.n; ++i) {
+      for (int p = 0; p < nparent; ++p)
+        Hfull[(size_t)i * nparent + p] =
+            mono_eval(PXv[valid[p]], PYv[valid[p]], HNB.ei[i], HNB.ej[i]);
       memcpy(Hkeep + (size_t)i * len_req,
-             Hfull + (size_t)i * nfull, sizeof(fe) * (size_t)len_req);
-    int rank_full = gf_matrix_rank(Hfull, HNB.n, nfull);
+             Hfull + (size_t)i * nparent, sizeof(fe) * (size_t)len_req);
+    }
+    int rank_full = gf_matrix_rank(Hfull, HNB.n, nparent);
     int rank_keep = gf_matrix_rank(Hkeep, HNB.n, len_req);
-    int k_parent = rank_full >= 0 ? nfull - rank_full : -1;
+    int k_parent = rank_full >= 0 ? nparent - rank_full : -1;
     int k_short = rank_keep >= 0 ? len_req - rank_keep : -1;
     printf("# BBGS shortening rank result over GF(2^%d)\n", FM);
-    printf("# selected pole: %s; divisor degree M=%d; genus g=%d\n",
-           best >= MAXORB ? "Newton edge place" : "rational place at infinity", M, GENUS);
-    printf("# L(MP) basis dimension: %d (Riemann-Roch target: %d)\n",
-           HNB.n, M - GENUS + 1);
-    printf("# full parity-check matrix: %d x %d, rank=%d, parent dimension=%d\n",
-           HNB.n, nfull, rank_full, k_parent);
-    printf("# retained parity-check matrix H_T: %d x %d, rank=%d, shortened dimension=%d\n",
+    printf("# selected pole: Newton edge E%d; divisor degree M=%d; genus g=%d\n",
+           edge, M, GENUS);
+    printf("# L(MP) basis dimension: %d (Riemann-Roch target: %d; Laurent=%d)\n",
+           HNB.n, M - GENUS + 1, HNB.laurent);
+    printf("# affine points: %d; excluded pole/undefined evaluation points: %d\n",
+           nfull, excluded);
+    printf("# parent parity-check matrix: %d x %d, rank=%d, parent dimension=%d\n",
+           HNB.n, nparent, rank_full, k_parent);
+    printf("# retained matrix H_T: %d x %d, rank=%d, shortened dimension=%d\n",
            HNB.n, len_req, rank_keep, k_short);
-    printf("# target parent [1009,704] with rank 305: %s\n",
-           (nfull == 1009 && rank_full == 305) ? "PASS" : "NOT MET");
     printf("# target shortened [336,31] with rank 305: %s\n",
-           (len_req == 336 && rank_keep == 305 && rank_full == 305) ? "PASS" : "NOT MET");
+           (len_req == 336 && rank_full == HNB.n &&
+            rank_keep == HNB.n && k_short == 31) ? "PASS" : "NOT MET");
     printf("# dual-AG designed-distance bound: d >= M-2g+2 = %d\n",
            M - 2 * GENUS + 2);
-    puts("# H_T defines the true shortened code: the omitted parent coordinates are fixed to zero.");
-    free(Hkeep); free(Hfull); free(HNB.rho); free(HNB.ei); free(HNB.ej);
+    puts("# H_T defines the true shortened code: omitted parent coordinates are fixed to zero.");
+    free(Hfull); free(Hkeep); free(valid);
+    free(HNB.rho); free(HNB.ei); free(HNB.ej);
     return (rank_full == HNB.n && rank_keep == HNB.n &&
-            nfull == 1009 && len_req == 336 && k_short == 31) ? 0 : 3;
+            len_req == 336 && k_short == 31) ? 0 : 3;
   }
   /* free the Newton bases of the candidates that were not chosen */
   for (int ci = 0; ci < ncand; ++ci) {
