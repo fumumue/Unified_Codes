@@ -6019,9 +6019,10 @@ static void usage(void) {
       "  -encode          additionally generate a random AG codeword, add "
       "errors,\n"
       "                    decode, and verify exact recovery (with -basic)\n"
-      "  --concat-inner goppa:m:t[:n]  one-point Newton AG + binary Goppa concatenation (default);\n"
+      "  --concat-inner goppa:m:t[:n[:s]]  one-point Newton AG + binary Goppa concatenation;\n"
       "                                add --pole to opt in to multi-point AG concatenation\n"
       "  --concat-burst  inject a contiguous burst in the transmitted bit stream\n"
+      "  --concat-outer-shorten S  fix S tail AG coordinates to zero, then delete them\n"
       "  --interleave D  interleave D adjacent inner blocks (default 1 = off)\n"
       "  -nonewton        disabled: this build requires Newton-polygon bases\n"
       "  --place k        also avoids probing every candidate place (saves "
@@ -11945,8 +11946,9 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
   int successes = 0, detected = 0, wrong = 0;
   int inner_failures = 0, outer_errors_total = 0, max_outer_errors = 0;
   double enc_total = 0.0, dec_total = 0.0;
-  printf("# concatenated code: outer AG[n=%d,k=%d] over GF(2^%d), inner shortened binary Goppa [n=%d,k=%d]\n",
-         npts, outer_k, m, ni, m);
+  printf("# concatenated code: shortened outer AG[n=%d,k=%d] over GF(2^%d), inner shortened binary Goppa [n=%d,k=%d]\n",
+         outer_keep, outer_k, m, ni, m);
+  printf("# outer AG shortening: parent n=%d, fixed-zero/deleted tail=%d\n", npts, outer_shorten);
   printf("# parent Goppa: [n=%d,k=%d], t=%d; shortened s=%d information coordinates\n",
          parent_n, In->k, In->t, shorten);
   printf("# binary length N=%d, dimension K=%d; interleave D=%d\n",
