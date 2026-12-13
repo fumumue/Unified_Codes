@@ -20,6 +20,8 @@ jobs:
         run: make unified_codes concat_dfr concat_family_search hqc_rmrs_dfr moffet miura_c34_verify
       - name: Test concatenated error-generation models
         run: make test-concat-noise-models
+      - name: Run matched-weight HQC1-shaped noise comparison
+        run: sh compare_concat_noise_models.sh 100 123
       - name: Run DFR calculator tests
         run: make test-concat-dfr
       - name: Run Goppa and AG family DFR tests
