@@ -11398,9 +11398,104 @@ static void run_product(const BinCode *C1, const BinCode *C2, int trials,
   free(ep);
 }
 
+
+/* ---- reproducible, independent RNG for concatenated-code noise ---- */
+static uint64_t concat_noise_rng = 0xD1B54A32D192ED03ULL;
+static uint64_t concat_noise_rnd(void) {
+  concat_noise_rng ^= concat_noise_rng << 13;
+  concat_noise_rng ^= concat_noise_rng >> 7;
+  concat_noise_rng ^= concat_noise_rng << 17;
+  return concat_noise_rng;
+}
+static void concat_noise_pick(int n, int count, int *dst) {
+  if (n < 1 || count < 0 || count > n)
+    die("invalid noise support size %d in vector length %d", count, n);
+  for (int i = 0; i < count; ++i) {
+    int p, duplicate;
+    do {
+      p = (int)(concat_noise_rnd() % (uint64_t)n);
+      duplicate = 0;
+      for (int j = 0; j < i; ++j)
+        if (dst[j] == p) { duplicate = 1; break; }
+    } while (duplicate);
+    dst[i] = p;
+  }
+}
+/*
+ * hqc: x*r2 XOR r1*y XOR e, cyclic convolution over Z/(noise_n).
+ * andperm: pi1(x AND r1) XOR pi2(y AND r2) XOR e.
+ * Each pi is an independent uniform random permutation; sampling the image
+ * of the nonzero support is distribution-equivalent to constructing pi.
+ * For noise_n > code_n, the vector is generated on the full ring and only
+ * the codeword coordinates [0, code_n) are passed to the inner decoders.
+ */
+static void concat_make_noise(uint8_t *out, int code_n, int noise_n,
+                              const char *model, int nerr,
+                              int omega, int omega_r, int omega_e) {
+  memset(out, 0, (size_t)code_n);
+  if (!strcmp(model, "uniform")) {
+    int *pos = malloc(sizeof(int) * (size_t)(nerr > 0 ? nerr : 1));
+    if (!pos) die("out of memory generating uniform noise");
+    concat_noise_pick(code_n, nerr, pos);
+    for (int i = 0; i < nerr; ++i) out[pos[i]] ^= 1;
+    free(pos);
+    return;
+  }
+  if (strcmp(model, "hqc") && strcmp(model, "andperm"))
+    die("--error-model must be uniform, hqc or andperm");
+  if (noise_n < code_n || noise_n < 1)
+    die("--noise-n must be at least the concatenated length %d", code_n);
+  if (omega < 0 || omega_r < 0 || omega_e < 0 ||
+      omega > noise_n || omega_r > noise_n || omega_e > noise_n)
+    die("structured noise needs valid --omega, --omega-r and --omega-e");
+  uint8_t *full = calloc((size_t)noise_n, 1);
+  int cap = omega > omega_r ? omega : omega_r;
+  if (cap < omega_e) cap = omega_e;
+  int *x = malloc(sizeof(int) * (size_t)(omega ? omega : 1));
+  int *y = malloc(sizeof(int) * (size_t)(omega ? omega : 1));
+  int *r1 = malloc(sizeof(int) * (size_t)(omega_r ? omega_r : 1));
+  int *r2 = malloc(sizeof(int) * (size_t)(omega_r ? omega_r : 1));
+  int *tmp = malloc(sizeof(int) * (size_t)(cap ? cap : 1));
+  int *perm = malloc(sizeof(int) * (size_t)(cap ? cap : 1));
+  uint8_t *mask = calloc((size_t)noise_n, 1);
+  if (!full || !x || !y || !r1 || !r2 || !tmp || !perm || !mask)
+    die("out of memory generating structured noise");
+  concat_noise_pick(noise_n, omega, x);
+  concat_noise_pick(noise_n, omega, y);
+  concat_noise_pick(noise_n, omega_r, r1);
+  concat_noise_pick(noise_n, omega_r, r2);
+  if (!strcmp(model, "hqc")) {
+    for (int i = 0; i < omega; ++i)
+      for (int j = 0; j < omega_r; ++j)
+        full[(int)(((long long)x[i] + r2[j]) % noise_n)] ^= 1;
+    for (int i = 0; i < omega_r; ++i)
+      for (int j = 0; j < omega; ++j)
+        full[(int)(((long long)r1[i] + y[j]) % noise_n)] ^= 1;
+  } else {
+    int count = 0;
+    for (int i = 0; i < omega; ++i) mask[x[i]] = 1;
+    for (int i = 0; i < omega_r; ++i)
+      if (mask[r1[i]]) tmp[count++] = r1[i];
+    concat_noise_pick(noise_n, count, perm);
+    for (int i = 0; i < count; ++i) full[perm[i]] ^= 1;
+    memset(mask, 0, (size_t)noise_n);
+    count = 0;
+    for (int i = 0; i < omega; ++i) mask[y[i]] = 1;
+    for (int i = 0; i < omega_r; ++i)
+      if (mask[r2[i]]) tmp[count++] = r2[i];
+    concat_noise_pick(noise_n, count, perm);
+    for (int i = 0; i < count; ++i) full[perm[i]] ^= 1;
+  }
+  concat_noise_pick(noise_n, omega_e, tmp);
+  for (int i = 0; i < omega_e; ++i) full[tmp[i]] ^= 1;
+  memcpy(out, full, (size_t)code_n);
+  free(full); free(x); free(y); free(r1); free(r2); free(tmp); free(perm); free(mask);
+}
+
 /* ---- concatenated code: outer GRS over GF(2^m), inner binary code ---- */
 static void run_concat(GRS *G, const BinCode *In, int trials, int nerr,
-                       int verbose, int showv) {
+                       int verbose, int showv, const char *error_model,
+                       int noise_n, int omega, int omega_r, int omega_e) {
   int no = G->n, ko = G->k, m = G->F->m, ni = In->n;
   long N = (long)no * ni;
   if (In->k < m)
@@ -11415,8 +11510,28 @@ static void run_concat(GRS *G, const BinCode *In, int trials, int nerr,
      *os = malloc(sizeof(fe) * (size_t)no);
   uint8_t *bits = malloc((size_t)N), *ib = malloc((size_t)In->k),
           *era = calloc((size_t)no, 1), *dec = malloc((size_t)ni);
-  int *ep = malloc(sizeof(int) * (size_t)(nerr + 1));
+  uint8_t *noise = calloc((size_t)N, 1);
+  uint64_t *total_hist = calloc((size_t)N + 1U, sizeof(uint64_t));
+  uint64_t *block_hist = calloc((size_t)ni + 1U, sizeof(uint64_t));
+  uint64_t *position_hits = calloc((size_t)N, sizeof(uint64_t));
+  if (!bits || !ib || !era || !dec || !noise || !total_hist ||
+      !block_hist || !position_hits)
+    die("out of memory in concatenated-code experiment");
+  if (N > 2147483647L)
+    die("concatenated vector is too long for this noise generator");
+  if (!strcmp(error_model, "uniform")) {
+    if (nerr < 0 || nerr > N) die("invalid --errors for uniform noise");
+  } else if (!strcmp(error_model, "hqc") || !strcmp(error_model, "andperm")) {
+    if (noise_n == 0) noise_n = (int)N;
+    if (noise_n < N)
+      die("--noise-n must be >= concatenated length %ld", N);
+  } else {
+    die("--error-model must be uniform, hqc or andperm");
+  }
   Stat st = {0};
+  uint64_t sum_total_weight = 0, sum_block_weight = 0;
+  long double sum_block_weight_sq = 0.0L;
+  int min_total_weight = 2147483647, max_total_weight = 0, max_block_weight = 0;
   int quiet = trials > 1 && !verbose;
   for (int tr = 0; tr < trials; ++tr) {
     for (int j = 0; j < ko; ++j)
@@ -11430,9 +11545,30 @@ static void run_concat(GRS *G, const BinCode *In, int trials, int nerr,
       bc_encode(In, ib, bits + (long)i * ni);
     }
     st.t_enc += now() - t0;
-    pick((int)N, nerr, ep, NULL);
-    for (int e = 0; e < nerr; ++e)
-      bits[ep[e]] ^= 1;
+    concat_make_noise(noise, (int)N,
+                      !strcmp(error_model, "uniform") ? (int)N : noise_n,
+                      error_model, nerr, omega, omega_r, omega_e);
+    int total_weight = 0;
+    for (long j = 0; j < N; ++j) {
+      if (noise[j]) {
+        bits[j] ^= 1;
+        ++total_weight;
+        ++position_hits[j];
+      }
+    }
+    ++total_hist[total_weight];
+    sum_total_weight += (uint64_t)total_weight;
+    if (total_weight < min_total_weight) min_total_weight = total_weight;
+    if (total_weight > max_total_weight) max_total_weight = total_weight;
+    for (int bi = 0; bi < no; ++bi) {
+      int bw = 0;
+      const uint8_t *bp = noise + (long)bi * ni;
+      for (int bj = 0; bj < ni; ++bj) bw += bp[bj] != 0;
+      ++block_hist[bw];
+      sum_block_weight += (uint64_t)bw;
+      sum_block_weight_sq += (long double)bw * (long double)bw;
+      if (bw > max_block_weight) max_block_weight = bw;
+    }
     t0 = now();
     int nera = 0;
     for (int i = 0; i < no; ++i) {
@@ -11468,9 +11604,56 @@ static void run_concat(GRS *G, const BinCode *In, int trials, int nerr,
         printf("# outer decoder located %d symbol positions\n", res);
     }
   }
-  char what[64];
-  snprintf(what, sizeof what, "%d random bit errors", nerr);
+  char what[96];
+  snprintf(what, sizeof what, "%s noise", error_model);
   stat_print(&st, what);
+  printf("# noise model: %s", error_model);
+  if (!strcmp(error_model, "uniform"))
+    printf(", fixed requested weight=%d\n", nerr);
+  else
+    printf(", ring length=%d, omega=%d, omega_r=%d, omega_e=%d\n",
+           noise_n, omega, omega_r, omega_e);
+  printf("# effective total error weight: mean=%.6f, min=%d, max=%d\n",
+         (double)sum_total_weight / (double)trials,
+         min_total_weight, max_total_weight);
+  puts("# total-weight histogram: weight count");
+  for (long w = 0; w <= N; ++w)
+    if (total_hist[w]) printf("# %ld %llu\n", w,
+                              (unsigned long long)total_hist[w]);
+  {
+    long double samples = (long double)trials * (long double)no;
+    long double mean = samples > 0.0L ?
+        (long double)sum_block_weight / samples : 0.0L;
+    long double variance = samples > 0.0L ?
+        sum_block_weight_sq / samples - mean * mean : 0.0L;
+    if (variance < 0.0L) variance = 0.0L;
+    printf("# inner-block error weight: mean=%.6Lf, sd=%.6Lf, max=%d\n",
+           mean, sqrtl(variance), max_block_weight);
+    puts("# per-block-weight histogram: weight count");
+    for (int w = 0; w <= ni; ++w)
+      if (block_hist[w]) printf("# %d %llu\n", w,
+                                (unsigned long long)block_hist[w]);
+  }
+  {
+    long double expected = (long double)sum_total_weight / (long double)N;
+    long double chi2 = 0.0L;
+    uint64_t max_hits = 0;
+    if (expected > 0.0L) {
+      for (long j = 0; j < N; ++j) {
+        long double d = (long double)position_hits[j] - expected;
+        chi2 += d * d / expected;
+        if (position_hits[j] > max_hits) max_hits = position_hits[j];
+      }
+      printf("# coordinate-position uniformity: chi2/dof=%.6Lf, max_hits=%llu, expected=%.6Lf\n",
+             chi2 / (long double)(N > 1 ? N - 1 : 1),
+             (unsigned long long)max_hits, expected);
+    } else {
+      puts("# coordinate-position uniformity: no errors observed");
+    }
+  }
+  free(msg); free(dm); free(cw); free(rs); free(os);
+  free(bits); free(ib); free(era); free(dec); free(noise);
+  free(total_hist); free(block_hist); free(position_hits);
 }
 
 /* Rank of the erased-column submatrix H_E, used only for diagnostics. */
@@ -12711,7 +12894,10 @@ static void usage(void) {
       "c1)\n"
       "  --inner spec    concat: inner binary code             (default "
       "golay)\n"
-      "        specs:  bch:m:t[:n[:b]]  golay  golay24  goppa:m:t[:n]  "
+      "  --error-model uniform|hqc|andperm   concat noise model (default uniform)\n"
+      "  --noise-n N --omega W --omega-r WR --omega-e WE   HQC/AND-permutation parameters\n"
+      "        hqc: cyclic x*r2 XOR r1*y XOR e; andperm: pi1(x AND r1) XOR pi2(y AND r2) XOR e\n"
+      "        specs:  bch:m:t[:n[:b]]  golay  golay24  goppa:m:t[:n]  
       "alt:m:n:t  srivastava:m:s[:n[:mu]]  gs:m:s:t[:n]  rm:r:m  drm:copies  had:m  ldpc:n:dv:dc[:t[:seed]]\n"
       "  -eea            alternant/Srivastava: extended-Euclid decoder (no erasures)\n"
       "  (default alternant/Srivastava decoder: Berlekamp-Massey)\n"
@@ -12958,6 +13144,8 @@ int codes_run(int argc, char **argv) {
   const char *compare_s = NULL, *auto_same_rate_s = NULL;
   double compare_rate = -1.0, compare_tol = 0.02, error_rate = -1.0;
   int errors_explicit = 0, error_rate_set = 0;
+  const char *error_model = "uniform";
+  int noise_n = 0, omega = -1, omega_r = -1, omega_e = -1;
   unsigned compare_seed = 1;
   long double dfr_p = 0.0L;
   unsigned poly = 0, seed = 1, ldpc_seed = 0;
@@ -12992,7 +13180,16 @@ int codes_run(int argc, char **argv) {
     } else if (!strcmp(argv[i], "--error-rate") && i + 1 < argc) {
       error_rate = strtod(argv[++i], NULL);
       error_rate_set = 1;
-    }
+    } else if (!strcmp(argv[i], "--error-model") && i + 1 < argc)
+      error_model = argv[++i];
+    else if (!strcmp(argv[i], "--noise-n") && i + 1 < argc)
+      noise_n = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--omega") && i + 1 < argc)
+      omega = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--omega-r") && i + 1 < argc)
+      omega_r = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--omega-e") && i + 1 < argc)
+      omega_e = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--compare") && i + 1 < argc)
       compare_s = argv[++i];
     else if (!strcmp(argv[i], "--auto-same-rate") && i + 1 < argc)
@@ -13143,6 +13340,9 @@ int codes_run(int argc, char **argv) {
     ldpc_seed = uh.f[UC_LSEED]; seed = uh.f[UC_SEED];
   }
   rng_s ^= (uint64_t)seed * 0x9E3779B97F4A7C15ULL;
+  concat_noise_rng = 0xD1B54A32D192ED03ULL ^
+                     ((uint64_t)seed * 0x9E3779B97F4A7C15ULL);
+  if (concat_noise_rng == 0) concat_noise_rng = 0xD1B54A32D192ED03ULL;
   for (int i = 0; i < 8; ++i)
     (void)rnd();
   if (auto_same_rate_s) {
@@ -13355,7 +13555,13 @@ int codes_run(int argc, char **argv) {
       dfr_concat(In, no, no - ko, mm, dfr_p, dfr_trials, dfr_sim, G, verbose);
       return 0;
     }
-    run_concat(G, In, trials, nerr, verbose, showv);
+    if (strcmp(error_model, "uniform") && errors_explicit)
+      die("--errors/--no-errors cannot be combined with structured --error-model");
+    if (strcmp(error_model, "uniform") &&
+        (omega < 0 || omega_r < 0 || omega_e < 0))
+      die("structured noise needs --omega W --omega-r WR --omega-e WE");
+    run_concat(G, In, trials, nerr, verbose, showv, error_model,
+               noise_n, omega, omega_r, omega_e);
     return 0;
   }
   fprintf(stderr, "unknown code '%s' (see --help)\n", code);
