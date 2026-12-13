@@ -1,25 +1,31 @@
 /*
- * unified_codes.c -- unified experimental implementation of algebraic-
- * geometry codes and classical error-correcting codes.
+ * noize.c -- one-point AG-code FR-VOTE for supported plane curves over
+ * GF(2^m)
  *
- * The AG engine includes one-point and multi-point code experiments with
- * FR/BMS/VOTE/BASIC decoding paths. The classical engine includes BCH,
- * Golay, Goppa, alternant, Reed-Muller, Hadamard, GRS, Gabidulin, product,
- * and concatenated-code experiments.
+ *   * one-point codes at a rational place at infinity: the basis of L(MP) is
+ * built from the NEWTON POLYGON (monomials x^i y^j = lattice points; no local
+ * expansions, no linear algebra), certified by Riemann-Roch at run time; if
+ * that does not apply (edge of lattice length > 1, ...) it falls back to exact
+ * Laurent-series fallback disabled; automatic choice of the
+ * best place
+ *   * multi-point codes  D = sum m_Q Q  (Galois orbits of places, no field
+ * extension needed)
+ *   * decoders on the same syndromes:  FR (basic, adaptive locator extraction),
+ * BMS (Sakata), VOTE (BMS + Feng-Rao majority voting, t <= (M-2g+1)/2)
+ * [one-point], BASIC (kernel of S(h_a f_b), t <= (deg G - 3g + 1)/2)
+ * [multi-point]
  *
- * Build: cc -O2 -std=gnu11 -fopenmp -Wall -Wextra unified_codes.c -lm -o unified_codes
- * OpenMP is optional; omit -fopenmp when it is unavailable.
- * Run:   ./unified_codes --help
+ * Build: cc -O2 -fopenmp -std=gnu11 -o bbgs_decode bbgs_decode.c    (-fopenmp
+ * optional) Run:   ./bbgs_decode --help
  */
 #define _POSIX_C_SOURCE 200809L
-#include <ctype.h>
-#include <errno.h>
-#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <errno.h>
+#include <ctype.h>
 
 typedef uint16_t fe;
 
@@ -94,9 +100,6 @@ static fe TC[MAXTERM];
 static int dx_deg;
 /* Nonzero only for the built-in Hermitian family. */
 static int hermitian_q = 0;
-/* Miura C_ab family: pole weights ord_P(x)=-a, ord_P(y)=-b. */
-static int cab_a = 0, cab_b = 0;
-static int basis_compare_mode = 0;
 static fe coef_at(int px, int py) {
   for (int t = 0; t < T; ++t)
     if (TX[t] == px && TY[t] == py)
@@ -698,23 +701,6 @@ typedef struct {
 } LSp;
 
 static int genus_g;
-/* Experimental multi-place Newton ordering: 0=legacy column order, 1=lexicographic
- * valuation-vector order. This changes elimination pivot order, not the divisor
- * constraints or the resulting function space. */
-static int multi_newton_order = 0;
-
-static int monomial_order_less(int ca, int cb) {
-  int ia = ca % dx_deg, ja = ca / dx_deg;
-  int ib = cb % dx_deg, jb = cb / dx_deg;
-  for (int q = 0; q < np; ++q) {
-    long va = (long)pl[q].wx * ia + (long)pl[q].wy * ja;
-    long vb = (long)pl[q].wx * ib + (long)pl[q].wy * jb;
-    if (va != vb)
-      return va < vb;
-  }
-  if (ja != jb) return ja < jb;
-  return ia < ib;
-}
 
 /* 旧 solve_L() の名前を変更 */
 static int solve_L_laurent(const int *mult, int Jfix, int Jstep, int Jmax,
@@ -741,38 +727,11 @@ static int solve_L_laurent(const int *mult, int Jfix, int Jstep, int Jmax,
       place_series(&pl[q], ehi_q[q], J, &S[q]);
       E += (size_t)S[q].N * pl[q].d;
     }
-    if ((double)E * (double)K > 9e8) {
-      if (verbose)
-        fprintf(stderr,
-                "Laurent comparison auto-cancelled: matrix too large "
-                "(E=%zu, K=%d, E*K=%.0f; limit=900000000)\n",
-                E, K, (double)E * (double)K);
-      for (int q = 0; q < np; ++q) free(S[q].pw);
-      free(Bv);
-      return -2; /* resource guard: cancel this calculation, not the program */
+    if ((double)E * K > 9e8) {
+      fprintf(stderr, "matrix too large (E=%zu, K=%d)\n", E, K);
+      exit(1);
     }
     fe *Mx = calloc((size_t)((E > 0 && K > 0) ? E * K : 1), sizeof(fe));
-    int *col_order = malloc(sizeof(int) * (size_t)K);
-    int *rank_of_col = malloc(sizeof(int) * (size_t)K);
-    if (!col_order || !rank_of_col) {
-      free(col_order); free(rank_of_col); free(Mx);
-      for (int q = 0; q < np; ++q) free(S[q].pw);
-      free(Bv);
-      return -1;
-    }
-    for (int c = 0; c < K; ++c) col_order[c] = c;
-    if (multi_newton_order) {
-      /* Stable insertion sort by the vector of valuations at all places. */
-      for (int c = 1; c < K; ++c) {
-        int x = col_order[c], j = c;
-        while (j > 0 && monomial_order_less(x, col_order[j - 1])) {
-          col_order[j] = col_order[j - 1];
-          --j;
-        }
-        col_order[j] = x;
-      }
-    }
-    for (int c = 0; c < K; ++c) rank_of_col[col_order[c]] = c;
     size_t off = 0;
     for (int q = 0; q < np; q++) {
       int d = pl[q].d;
@@ -781,13 +740,12 @@ static int solve_L_laurent(const int *mult, int Jfix, int Jstep, int Jmax,
         for (int j = 0; j <= J; j++)
           for (int i = 0; i < dx_deg; i++) {
             int col = j * dx_deg + i;
-            int rank = rank_of_col[col];
             int v = pl[q].wx * i + pl[q].wy * j, r = -pl[q].b * i + pl[q].a * j;
             const fe *pw = S[q].pw + (size_t)(r - S[q].rmin) * sz;
             for (int t = 0; v + t <= ehi_q[q]; t++)
               for (int k = 0; k < d; k++) {
                 size_t row = off + (size_t)(v + t - S[q].vmin) * d + k;
-                Mx[row * K + rank] = pw[(size_t)t * d + k];
+                Mx[row * K + col] = pw[(size_t)t * d + k];
               }
           }
       }
@@ -851,26 +809,8 @@ static int solve_L_laurent(const int *mult, int Jfix, int Jstep, int Jmax,
             s ^= mul(R[col], x[col]);
         x[c] = s;
       }
-      /* Return coefficient vectors in the original j*dx_deg+i layout. */
-      for (int c = 0; c < K; ++c) {
-        int original_col = col_order[c];
-        if (original_col != c) {
-          /* x is temporarily kept in pivot-order coordinates; scatter below. */
-        }
-      }
-      fe *scattered = calloc((size_t)K, sizeof(fe));
-      if (!scattered) {
-        free(col_order); free(rank_of_col); free(Mx); free(pc); free(lr);
-        free(tmprow); free(isp); free(Bv);
-        return -1;
-      }
-      for (int c = 0; c < K; ++c) scattered[col_order[c]] = x[c];
-      memcpy(x, scattered, (size_t)K * sizeof(fe));
-      free(scattered);
       bi++;
     }
-    free(col_order);
-    free(rank_of_col);
     free(Mx);
     free(pc);
     free(lr);
@@ -1385,57 +1325,6 @@ static int newton_basis(int e, int Mx, NBas *out) {
   free(rj);
   free(have);
   return ok ? 0 : -1;
-}
-
-/* Compare the Newton candidate set with an independently computed Laurent
- * kernel and the Riemann--Roch dimension.  RR is a dimension check, not a
- * third basis-construction algorithm. */
-static int run_basis_compare(int place_index, int M, int Jmax) {
-  if (place_index < 0 || place_index >= np || pl[place_index].d != 1 ||
-      pl[place_index].edge < 0 || pl[place_index].edge >= ne ||
-      ed[pl[place_index].edge].len != 1) {
-    fprintf(stderr, "basis comparison needs a rational place on a primitive Newton edge\n");
-    return 2;
-  }
-  if (M < 2 * genus_g - 1) {
-    fprintf(stderr, "basis comparison requires M >= 2g-1 (g=%d)\n", genus_g);
-    return 2;
-  }
-  NBas NB = {0};
-  int nrc = newton_basis(pl[place_index].edge, M, &NB);
-  int mult[MAXORB] = {0};
-  mult[place_index] = M;
-  LSp LB = {0};
-  int lrc = solve_L_laurent(mult, -1, 16, Jmax, 1, &LB);
-  int expected = M + 1 - genus_g;
-  printf("\n=== BASIS COMPARE: CURRENT CURVE ===\n");
-  printf("genus g=%d, divisor D=%dP, expected dim L(D)=%d\n", genus_g, M, expected);
-  printf("RR degree condition M >= 2g-1: PASS\n");
-  printf("Newton: %s; dimension=%d\n", nrc == 0 ? "candidate basis count passed" : "not certified", nrc == 0 ? NB.n : -1);
-  printf("Laurent: %s; dimension=%d\n",
-         lrc == 0 ? "computed" : (lrc == -2 ? "SKIP (auto-cancelled: matrix too large)" : "failed"),
-         lrc == 0 ? LB.dim : -1);
-  printf("RR expected dimension: %d\n", expected);
-  if (nrc == 0) {
-    printf("Newton pole orders (%d total):", NB.n);
-    if (NB.n <= 40) {
-      for (int i = 0; i < NB.n; ++i) printf(" %d", NB.rho[i]);
-    } else {
-      for (int i = 0; i < 20; ++i) printf(" %d", NB.rho[i]);
-      printf(" ...");
-      for (int i = NB.n - 20; i < NB.n; ++i) printf(" %d", NB.rho[i]);
-    }
-    printf("\n");
-  }
-  printf("Comparison: Newton=%s, Laurent=%s, RR-dimension=%s\n",
-         nrc == 0 && NB.n == expected ? "PASS" : "FAIL",
-         lrc == 0 && LB.dim == expected ? "PASS" : (lrc == -2 ? "SKIPPED" : "FAIL"),
-         expected == M + 1 - genus_g ? "PASS (conditional on genus/place hypotheses)" : "FAIL");
-  if (lrc == -2)
-    printf("Overall: PARTIAL (Laurent calculation was safely cancelled; no PASS is claimed for it)\n");
-  free(NB.rho); free(NB.ei); free(NB.ej); free(LB.B);
-  return (nrc == 0 && NB.n == expected && expected == M + 1 - genus_g &&
-          (lrc == 0 ? LB.dim == expected : lrc == -2)) ? 0 : 1;
 }
 
 /*
@@ -5708,74 +5597,6 @@ static int limit_Mmax(int g, int n) {
     mm = MAXB - 2; /* basis array holds M+1 functions */
   return mm;
 }
-static int suggest_param_mode = 0;
-
-/* Print a compact parameter frontier for the current one-point AG curve.
- * The bounds below are the same designed bounds used by print_limits(). */
-static void print_suggest_params(int g, int n, int requested_t) {
-  int Mmin = 2 * g;
-  int Mmax = limit_Mmax(g, n);
-  int cap = MAXT - 2;
-  puts("# ---- suggested one-point AG parameters ----");
-  printf("# exact curve data: genus g=%d, affine positions n=%d\n", g, n);
-  printf("# build limits: M<=%d, errors<=%d\n", MAXB - 2, cap);
-  if (Mmax < Mmin) {
-    printf("# no feasible M: need M >= %d but injectivity/build limit gives M <= %d\n",
-           Mmin, Mmax);
-    puts("# condition: n > 3g+1 and M+g < n");
-    return;
-  }
-  puts("# table is sorted by descending M (higher rate / larger syndrome bound first)");
-  puts("#       M       k_RR      rate       t_FR/BMS    t_vote");
-  int span = Mmax - Mmin;
-  int step = (span + 98) / 99;
-  if (step < 1) step = 1;
-  int last = -1;
-  for (int M = Mmax; M >= Mmin; --M) {
-    if (M != Mmax && M != Mmin && ((Mmax - M) % step) != 0)
-      continue;
-    int k = M - g + 1;
-    int tb = (M - 3 * g + 1) / 2;
-    int tv = (M - 2 * g + 1) / 2;
-    if (tb < 0) tb = 0;
-    if (tv < 0) tv = 0;
-    if (tb > cap) tb = cap;
-    if (tv > cap) tv = cap;
-    printf("# %7d %9d %10.6f %11d %10d\n", M, k,
-           n > 0 ? (double)k / (double)n : 0.0, tb, tv);
-    last = M;
-  }
-  if (last != Mmin) {
-    int k = Mmin - g + 1;
-    int tb = (Mmin - 3 * g + 1) / 2;
-    int tv = (Mmin - 2 * g + 1) / 2;
-    if (tb < 0) tb = 0;
-    if (tv < 0) tv = 0;
-    if (tb > cap) tb = cap;
-    if (tv > cap) tv = cap;
-    printf("# %7d %9d %10.6f %11d %10d\n", Mmin, k,
-           n > 0 ? (double)k / (double)n : 0.0, tb, tv);
-  }
-  if (requested_t >= 0) {
-    long long Mfr = 2LL * requested_t + 3LL * g - 1;
-    long long Mvote = 2LL * requested_t + 2LL * g;
-    printf("# for requested errors t=%d:\n", requested_t);
-    printf("#   FR/BMS needs M >= %lld; ", Mfr);
-    if (Mfr <= Mmax && Mfr <= MAXB - 2)
-      printf("feasible, k=%lld, rate=%.6f\n", Mfr - g + 1,
-             (double)(Mfr - g + 1) / (double)n);
-    else
-      puts("not feasible under current n/build limits");
-    printf("#   voting needs M >= %lld; ", Mvote);
-    if (Mvote <= Mmax && Mvote <= MAXB - 2)
-      printf("feasible, k=%lld, rate=%.6f\n", Mvote - g + 1,
-             (double)(Mvote - g + 1) / (double)n);
-    else
-      puts("not feasible under current n/build limits");
-  }
-  puts("# k_RR=M-g+1 is the Riemann-Roch dimension; actual decoding still depends on a certified basis.");
-}
-
 static void print_limits(int g, int n, int t) {
   int Mmax = limit_Mmax(g, n), cap = MAXT - 2;
   puts("# ---- parameter limits (this build, this curve) ----");
@@ -5807,21 +5628,18 @@ static void print_limits(int g, int n, int t) {
 
 static void usage(void) {
   puts(
-      "unified_codes [options] [seed]\n"
+      "noize [options] [seed]\n"
       "  --m m            base field GF(2^m), m <= 12             (default 6)\n"
       "  --poly 0x43      primitive polynomial of GF(2^m)       (default: "
       "standard)\n"
-      "  --curve bbgs|hermitian|suzuki|klein|cab  select a built-in curve family "
-      "(default bbgs)\n"
+      "  --curve bbgs|hermitian|suzuki  select a built-in curve family "
+      "(default "
+      "bbgs)\n"
       "  --q auto|power-of-2   BBGS parameter q (power of 2); Suzuki: "
       "q=2^(2n+1), default 8 (own engine; uses --M --errors -n)\n"
-      "  --a A --b B      BBGS or Miura C_ab coprime positive parameters\n"
-      "  BBGS: field GF(q^(a+b)); C_ab: pole weights w(x)=a,w(y)=b\n"
-      "  --cab-terms \"i,j,coef;...\"  lower C_ab terms; each must satisfy "
-      "a*i+b*j < a*b\n"
-      "  C_ab: a,b are independent of m; genus (a-1)(b-1)/2 must fit this build\n"
-      "  C_ab model: y^a + x^b + lower-weight terms; affine nonsingularity "
-      "is assumed by Miura's C_ab convention\n"
+      "  --a A --b B      BBGS coprime positive parameters (default 1,2); "
+      "c=a+b\n"
+      "  BBGS field is GF(q^c), c=a+b; curve has c+1 terms\n"
       "  --terms \"16,0;0,1;15,4;12,16\"   custom plane curve instead (X^i "
       "Y^j, optionally \"i,j,coef\"); non-monic / unsupported models are "
       "normalised automatically (swap, Y->Y+cX^k, ...)\n"
@@ -5835,16 +5653,13 @@ static void usage(void) {
       "                    scan common zeros and solve error values (small "
       "cases)\n"
       "  --M M            syndrome bound / pole order (default 2t+2g)\n"
-      "  --basis-compare  compare Newton basis, Laurent RR-space, and RR dimension\n"
       "  --len L | -half  puncture: use only the first L points (or half of "
       "them) as positions\n"
       "  --place k        pole place (index from the list); default: automatic "
       "choice\n"
-      "  --basis legacy|newton   multi-point elimination column order (default legacy)\n"
       "  --pole \"E2:140,E1:85\" or \"#3:100\"   multi-point divisor (E<k>: "
       "edge, #k: orbit)\n"
       "  -fr -bms -vote   one-point decoders to run (default: all)\n"
-      "  -ecp             independent Error-Correcting-Pair decoder (one-point AG)\n"
       "  -frvote          pure Feng-Rao majority voting (Newton path; no BMS, "
       "no dual basis)\n"
       "  -forney          use multivariate AG Forney-function evaluation for "
@@ -5856,20 +5671,10 @@ static void usage(void) {
       "(default: run them anyway)\n"
       "  -limits          print the parameter limits of this build/curve and "
       "exit\n"
-      "  --suggest-param  print a descending-M parameter/rate frontier and exit\n"
       "  -basic           (multi-point) Niederreiter syndrome decoding test\n"
       "                    (default: error vector -> syndrome -> decode)\n"
-      "  -encode          additionally generate a random AG codeword, add "
-      "errors,\n"
+      "  -encode          additionally generate a random AG codeword, add errors,\n"
       "                    decode, and verify exact recovery (with -basic)\n"
-      "  --concat-inner SPEC  one-point Newton AG + binary alternant-family concatenation\n"
-      "                      specs: goppa:m:t[:n], alt:m:n:t, bch:m:t[:n[:b]],\n"
-      "                             srivastava:m:s[:n[:mu]], gs:m:s:t[:n]\n"
-      "                      inner field degree must match the outer AG field;\n"
-      "                      k_inner >= m; excess information bits are shortened to zero.\n"
-      "                      add --pole to opt in to multi-point AG concatenation\n"
-      "  --concat-burst  inject a contiguous burst in the transmitted bit stream\n"
-      "  --interleave D  interleave D adjacent inner blocks (default 1 = off)\n"
       "  -nonewton        disabled: this build requires Newton-polygon bases\n"
       "  --place k        also avoids probing every candidate place (saves "
       "setup time)\n"
@@ -6495,11 +6300,6 @@ static int suzuki_run(int q_req, int nerr, int Mreq, int trials, int verbose,
   printf(
       "# %d affine rational points (+1 at infinity); semigroup <%d,%d,%d,%d>\n",
       sz_np, q, q + sz_q0, q + 2 * sz_q0, q + 2 * sz_q0 + 1);
-  if (suggest_param_mode) {
-    print_suggest_params(sz_g, sz_np, nerr);
-    sz_free_all();
-    return 0;
-  }
   printf("# one-point code: M = %d, g = %d, designed t <= %d, locators in "
          "L(%d P_inf)\n",
          sz_M, sz_g, sz_tau, sz_ldeg);
@@ -6717,12 +6517,11 @@ static int cv_trial(const Curve *c) {
   cv_store(&save);
   return ok;
 }
-typedef struct {
+static struct {
   int kind; /* 0 swap, 1 Y->Y+cX^k, 2 X->X+cY^k */
   fe c;
   int k;
-} CVStep;
-static CVStep cvs[10];
+} cvs[10];
 static int cvn, cv_budget;
 static int cv_search(const Curve *cur, int depth, int need_place, Curve *res) {
   int monic = cv_xmonic(cur);
@@ -6736,7 +6535,7 @@ static int cv_search(const Curve *cur, int depth, int need_place, Curve *res) {
   if (!monic) {
     cv_swap(cur, &nx);
     if (cv_xmonic(&nx)) {
-      cvs[cvn++] = (CVStep){0, 0, 0};
+      cvs[cvn++] = (typeof(cvs[0])){0, 0, 0};
       if (cv_search(&nx, depth - 1, need_place, res))
         return 1;
       cvn--;
@@ -6745,7 +6544,7 @@ static int cv_search(const Curve *cur, int depth, int need_place, Curve *res) {
     for (int a = 1; a < FS && tried < 2; ++a)
       if (cv_subst(cur, &nx, 1, (fe)a, 1) && cv_xmonic(&nx)) {
         ++tried;
-        cvs[cvn++] = (CVStep){1, (fe)a, 1};
+        cvs[cvn++] = (typeof(cvs[0])){1, (fe)a, 1};
         if (cv_search(&nx, depth - 1, need_place, res))
           return 1;
         cvn--;
@@ -6759,11 +6558,10 @@ static int cv_search(const Curve *cur, int depth, int need_place, Curve *res) {
   g_trial = 1;
   g_trial_fail = 0;
   int g = build_edges();
-  typedef struct {
+  struct {
     int onY, k;
     fe c;
-  } CVCandidate;
-  CVCandidate cand[64];
+  } cand[64];
   int nc = 0;
   if (!g_trial_fail) {
     genus_g = g;
@@ -6780,13 +6578,13 @@ static int cv_search(const Curve *cur, int depth, int need_place, Curve *res) {
         fe u0 = inv(facs[f].c[0]); /* x^ex y^ey = u0 at this place */
         int ex = ed[k].ex, ey = ed[k].ey;
         if (ey == 1 && ex <= 0)
-          cand[nc++] = (CVCandidate){1, -ex, u0};
+          cand[nc++] = (typeof(cand[0])){1, -ex, u0};
         else if (ey == -1 && ex >= 0)
-          cand[nc++] = (CVCandidate){1, ex, inv(u0)};
+          cand[nc++] = (typeof(cand[0])){1, ex, inv(u0)};
         else if (ex == 1 && ey <= 0)
-          cand[nc++] = (CVCandidate){0, -ey, u0};
+          cand[nc++] = (typeof(cand[0])){0, -ey, u0};
         else if (ex == -1 && ey >= 0)
-          cand[nc++] = (CVCandidate){0, ey, inv(u0)};
+          cand[nc++] = (typeof(cand[0])){0, ey, inv(u0)};
       }
       free(facs);
     }
@@ -6795,7 +6593,7 @@ static int cv_search(const Curve *cur, int depth, int need_place, Curve *res) {
   cv_store(&save);
   for (int z = 0; z < nc; ++z)
     if (cv_subst(cur, &nx, cand[z].onY, cand[z].c, cand[z].k)) {
-      cvs[cvn++] = (CVStep){cand[z].onY ? 1 : 2, cand[z].c, cand[z].k};
+      cvs[cvn++] = (typeof(cvs[0])){cand[z].onY ? 1 : 2, cand[z].c, cand[z].k};
       if (cv_search(&nx, depth - 1, need_place, res))
         return 1;
       cvn--;
@@ -6853,163 +6651,8 @@ static int any_newton_place(int g) {
     }
   return 0;
 }
-
-/* -------------------------------------------------------------------------
- * Error-correcting-pair decoder for one-point evaluation codes.
- * C = ev(L(MP)); A = ev(L(aP)), a=t+g; B=(A*C)^perp.
- * Since A*C is contained in ev(L((M+a)P)), the usual Goppa bounds certify
- * d(A)>=n-a, d(C)>=n-M and d(B^perp)>=n-M-a.  The ECP inequalities are
- * checked before decoding.  This path is deliberately independent of FR/BMS.
- * The one-point simulator transmits the zero codeword, so recovered error
- * values are the received symbols at the ECP common-zero positions.
- */
-static int ecp_fit_support(int n, int k, const fe *G, const fe *y,
-                           const int *support, int ns, fe *err) {
-  int rows=n-ns, W=k+1;
-  if (rows<k) return 0;
-  fe *A=calloc((size_t)rows*W,sizeof(fe));
-  int *pivot=malloc((size_t)k*sizeof(int));
-  if (!A || !pivot) { free(A); free(pivot); return 0; }
-  int rr=0;
-  for (int p=0;p<n;p++) {
-    int skip=0; for (int q=0;q<ns;q++) if (support[q]==p) {skip=1;break;}
-    if (skip) continue;
-    for (int j=0;j<k;j++) A[(size_t)rr*W+j]=G[(size_t)j*n+p];
-    A[(size_t)rr*W+k]=y[p]; rr++;
-  }
-  int rank=0;
-  for (int c=0;c<k;c++) {
-    int p=rank; while (p<rows && !A[(size_t)p*W+c]) p++;
-    if (p==rows) { free(A); free(pivot); return 0; }
-    if (p!=rank) for (int j=c;j<W;j++) {fe z=A[(size_t)p*W+j];A[(size_t)p*W+j]=A[(size_t)rank*W+j];A[(size_t)rank*W+j]=z;}
-    fe iv=inv(A[(size_t)rank*W+c]);
-    for (int j=c;j<W;j++) A[(size_t)rank*W+j]=mul(A[(size_t)rank*W+j],iv);
-    for (int q=0;q<rows;q++) if(q!=rank) {
-      fe f=A[(size_t)q*W+c]; if(!f) continue;
-      for(int j=c;j<W;j++) A[(size_t)q*W+j]^=mul(f,A[(size_t)rank*W+j]);
-    }
-    pivot[rank++]=c;
-  }
-  for(int q=k;q<rows;q++) if(A[(size_t)q*W+k]) {free(A);free(pivot);return 0;}
-  fe *msg=calloc((size_t)k,sizeof(fe));
-  if(!msg){free(A);free(pivot);return 0;}
-  for(int q=0;q<k;q++) msg[pivot[q]]=A[(size_t)q*W+k];
-  for(int q=0;q<ns;q++) {
-    int pos=support[q]; fe cw=0;
-    for(int j=0;j<k;j++) if(msg[j]) cw^=mul(msg[j],G[(size_t)j*n+pos]);
-    err[q]=y[pos]^cw;
-    if(!err[q]) {free(msg);free(A);free(pivot);return 0;}
-  }
-  free(msg);free(A);free(pivot);return 1;
-}
-static int ecp_support_search(int n,int k,const fe *G,const fe *y,
-                              const int *cand,int nc,int t,int start,int depth,
-                              int *work,int *best,fe *workv,fe *bestv,
-                              unsigned long *tries) {
-  if(depth==t) {
-    if(++*tries>100000UL) return 0;
-    if(ecp_fit_support(n,k,G,y,work,t,workv)) {
-      memcpy(best,work,(size_t)t*sizeof(int));
-      memcpy(bestv,workv,(size_t)t*sizeof(fe)); return 1;
-    }
-    return 0;
-  }
-  for(int i=start;i<=nc-(t-depth);i++) {
-    work[depth]=cand[i];
-    if(ecp_support_search(n,k,G,y,cand,nc,t,i+1,depth+1,work,best,workv,bestv,tries)) return 1;
-    if(*tries>100000UL) return 0;
-  }
-  return 0;
-}
-
-static int ecp_ag_decode(int n, int M, int g, int t, const fe *received,
-                         int *out_pos, fe *out_val, int *out_n) {
-  if (!received || !out_pos || !out_val || !out_n || t < 0)
-    return 0;
-  int a = t + g;
-  if (M < 2*g-1 || a + M >= n || n - M - a <= t) {
-    printf("# ECP: certified Goppa bounds do not fit (need M+a<n and "
-           "n-M-a>t; M=%d, a=%d, n=%d, t=%d)\n", M, a, n, t);
-    return 0;
-  }
-  int dc = count_basis_upto(M), da = count_basis_upto(a);
-  if (dc != M + 1 - g || da != a + 1 - g || da <= t || dc <= 0) {
-    printf("# ECP: Newton basis dimensions do not match Riemann-Roch "
-           "(dim C=%d expected %d; dim A=%d expected %d)\n",
-           dc, M+1-g, da, a+1-g);
-    return 0;
-  }
-  if ((size_t)da * (size_t)dc * (size_t)n > 20000000u) {
-    puts("# ECP: product-space row cap exceeded in this build");
-    return 0;
-  }
-  fe *P = calloc((size_t)da * dc * n, sizeof(fe));
-  if (!P) return 0;
-  for (int i=0;i<da;i++) for (int j=0;j<dc;j++) {
-    fe *row=P+((size_t)i*dc+j)*n;
-    if (!basis[i].val || !basis[j].val) { free(P); return 0; }
-    for (int x=0;x<n;x++) row[x]=mul(basis[i].val[x],basis[j].val[x]);
-  }
-  fe *B=NULL;
-  int db=nullspace_gf(P, da*dc, n, &B);
-  free(P);
-  if (db <= 0 || !B) { free(B); puts("# ECP: B construction produced no nonzero space"); return 0; }
-  fe *S=calloc((size_t)db*da,sizeof(fe));
-  if (!S) { free(B); return 0; }
-  for (int b=0;b<db;b++) for (int i=0;i<da;i++) {
-    fe acc=0;
-    for (int x=0;x<n;x++) {
-      fe z=mul(mul(B[(size_t)b*n+x],received[x]),basis[i].val[x]);
-      acc ^= z;
-    }
-    S[(size_t)b*da+i]=acc;
-  }
-  fe *K=NULL;
-  int dk=nullspace_gf(S,db,da,&K);
-  free(S); free(B);
-  if (dk <= 0 || !K) { free(K); puts("# ECP: locator kernel is trivial"); return 0; }
-  int nz=0, *cand=malloc(sizeof(int)*(size_t)n);
-  for (int x=0;x<n;x++) {
-    int common=1;
-    for (int q=0;q<dk && common;q++) {
-      fe z=0;
-      for (int i=0;i<da;i++) if (K[(size_t)q*da+i])
-        z ^= mul(K[(size_t)q*da+i],basis[i].val[x]);
-      if (z) common=0;
-    }
-    if (common) cand[nz++]=x;
-  }
-  free(K);
-  if (nz<t || nz>MAXT) { free(cand); printf("# ECP: common-zero candidate set has %d positions for t=%d\n",nz,t); return 0; }
-  fe *C=calloc((size_t)dc*n,sizeof(fe));
-  int *work=malloc(sizeof(int)*(size_t)t), *best=malloc(sizeof(int)*(size_t)t);
-  fe *wv=malloc(sizeof(fe)*(size_t)t), *bv=malloc(sizeof(fe)*(size_t)t);
-  if(!C||!work||!best||!wv||!bv){free(cand);free(C);free(work);free(best);free(wv);free(bv);return 0;}
-  for(int j=0;j<dc;j++) memcpy(C+(size_t)j*n,basis[j].val,sizeof(fe)*(size_t)n);
-  unsigned long tries=0;
-  int found=ecp_support_search(n,dc,C,received,cand,nz,t,0,0,work,best,wv,bv,&tries);
-  free(cand);free(C);free(work);free(wv);
-  if(!found){free(best);free(bv);printf("# ECP: no support passed the codeword consistency check (%lu subsets tested)\n",tries);return 0;}
-  memcpy(out_pos,best,sizeof(int)*(size_t)t); memcpy(out_val,bv,sizeof(fe)*(size_t)t);
-  free(best);free(bv); *out_n=t;
-  printf("# ECP: A=L(%dP) dim=%d, C=L(%dP) dim=%d, B dim=%d; "
-         "bounds d(A)>=%d, d(C)>=%d, d(B^perp)>%d\n",
-         a,da,M,dc,db,n-a,n-M,t);
-  return 1;
-}
-
-static int ag_concat_run(const fe *Gen, const fe *VG, int npts, int kcode,
-                         int rG, int outer_m, const char *inner_spec,
-                         unsigned poly, int trials, int nerr, int verbose,
-                         int showv, int burst, int interleave);
-static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
-                                const char *inner_spec, unsigned poly,
-                                int trials, int nerr, int verbose,
-                                int showv, int burst, int interleave);
-
 int noize_run(int argc, char **argv) {
-  const char *terms = "16,0;0,1;15,4;12,16", *polespec = NULL,
-             *concat_inner = NULL, *cab_lower = NULL;
+  const char *terms = "16,0;0,1;15,4;12,16", *polespec = NULL;
   const char *curve_name = "bbgs";
   int len_req = -1, half = 0, q_req = -1, terms_set = 0, m_bits = 6, Mreq = -1,
       bbgs_a = 1, bbgs_b = 2, place_req = -1, trials = 1, verbose = 0,
@@ -7017,15 +6660,14 @@ int noize_run(int argc, char **argv) {
   unsigned poly = 0, seed = 1;
   int run_fr = 1, run_bms = 1, run_vote = 1, run_frvote = 0, only = 0,
       nerr = 256, force = 1, fixed_value_req = 0, run_common_binary = 0,
-      encode_requested = 0, run_ecp = 0, concat_burst = 0,
-      concat_interleave = 1;
+      encode_requested = 0;
   for (int i = 1; i < argc; ++i) {
     { /* accept --force / --fr / --bms / --vote / --basic / --list as well as
          -force ... */
-      static const char *flags[] = {
-          "half",   "force",  "fr",     "bms",      "vote",   "frvote",
-          "basic",  "list",   "v",      "nonewton", "strict", "limits",
-          "nopoly", "forney", "kotter", "encode", "ecp", NULL};
+      static const char *flags[] = {"half",   "force",    "fr",     "bms",
+                                    "vote",   "frvote",   "basic",  "list",
+                                    "v",      "nonewton", "strict", "limits",
+                                    "nopoly", "forney",   "kotter", "encode", NULL};
       if (argv[i][0] == '-' && argv[i][1] == '-')
         for (int f = 0; flags[f]; ++f)
           if (!strcmp(argv[i] + 2, flags[f])) {
@@ -7042,9 +6684,7 @@ int noize_run(int argc, char **argv) {
     else if (!strcmp(argv[i], "--terms") && i + 1 < argc) {
       terms = argv[++i];
       terms_set = 1;
-    } else if (!strcmp(argv[i], "--cab-terms") && i + 1 < argc)
-      cab_lower = argv[++i];
-    else if (!strcmp(argv[i], "--len") && i + 1 < argc)
+    } else if (!strcmp(argv[i], "--len") && i + 1 < argc)
       len_req = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--q") && i + 1 < argc) {
       ++i;
@@ -7055,8 +6695,6 @@ int noize_run(int argc, char **argv) {
       bbgs_b = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--errors") && i + 1 < argc)
       nerr = atoi(argv[++i]);
-    else if (!strcmp(argv[i], "--suggest-param"))
-      suggest_param_mode = 1;
     else if (!strcmp(argv[i], "--fixed-error-value") && i + 1 < argc)
       fixed_value_req = (int)strtol(argv[++i], NULL, 0);
     else if (!strcmp(argv[i], "-common-binary"))
@@ -7065,26 +6703,10 @@ int noize_run(int argc, char **argv) {
       bms2_check_enabled = 1;
     else if (!strcmp(argv[i], "--M") && i + 1 < argc)
       Mreq = atoi(argv[++i]);
-    else if (!strcmp(argv[i], "--basis-compare"))
-      basis_compare_mode = 1;
     else if (!strcmp(argv[i], "--place") && i + 1 < argc)
       place_req = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--pole") && i + 1 < argc)
       polespec = argv[++i];
-    else if (!strcmp(argv[i], "--basis") && i + 1 < argc) {
-      const char *b = argv[++i];
-      if (!strcmp(b, "legacy")) multi_newton_order = 0;
-      else if (!strcmp(b, "newton")) multi_newton_order = 1;
-      else { fprintf(stderr, "--basis must be legacy or newton\n"); return 2; }
-    }
-    else if (!strcmp(argv[i], "--concat-inner") && i + 1 < argc) {
-      concat_inner = argv[++i];
-      encode_requested = 1;
-    } else if (!strcmp(argv[i], "--concat-burst")) {
-      concat_burst = 1;
-    } else if (!strcmp(argv[i], "--interleave") && i + 1 < argc) {
-      concat_interleave = atoi(argv[++i]);
-    }
     else if (!strcmp(argv[i], "--Jstep") && i + 1 < argc)
       Jstep = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--Jmax") && i + 1 < argc)
@@ -7123,7 +6745,7 @@ int noize_run(int argc, char **argv) {
       return 0;
     } else if (!strcmp(argv[i], "-fr") || !strcmp(argv[i], "-bms") ||
                !strcmp(argv[i], "-vote") || !strcmp(argv[i], "-frvote") ||
-               !strcmp(argv[i], "-basic") || !strcmp(argv[i], "-ecp")) {
+               !strcmp(argv[i], "-basic")) {
       if (!only)
         run_fr = run_bms = run_vote = run_frvote = 0;
       only = 1;
@@ -7135,20 +6757,11 @@ int noize_run(int argc, char **argv) {
         run_vote = 1;
       else if (!strcmp(argv[i], "-frvote"))
         run_frvote = 1;
-      else if (!strcmp(argv[i], "-ecp"))
-        run_ecp = 1;
     } else if (argv[i][0] == '-') {
       fprintf(stderr, "unknown option: %s  (see --help)\n", argv[i]);
       return 1;
     } else
       seed = (unsigned)strtoul(argv[i], NULL, 10);
-  }
-  /* The one-point AG/Goppa concatenation is decoded as one outer AG
-   * syndrome problem after the binary inner decoders.  Select FR-VOTE
-   * automatically; the legacy multi-point concatenation path remains separate. */
-  if (concat_inner && !polespec) {
-    run_fr = run_bms = run_vote = 0;
-    run_frvote = 1;
   }
   if (run_frvote && run_fr) {
     fprintf(stderr, "-frvote cannot be combined with -fr: FR-VOTE keeps no "
@@ -7157,7 +6770,7 @@ int noize_run(int argc, char **argv) {
   }
   compact_fr_mode = run_frvote;
   if (api_mode &&
-      (polespec != NULL || run_ecp || !run_frvote || run_fr || run_bms || run_vote)) {
+      (polespec != NULL || !run_frvote || run_fr || run_bms || run_vote)) {
     fprintf(stderr, "API mode supports only one-point Newton FR-VOTE; use "
                     "-frvote alone and do not set --pole.\n");
     return 1;
@@ -7277,87 +6890,9 @@ int noize_run(int argc, char **argv) {
       terms = tbuf;
       hermitian_q = q;
       printf("# Hermitian curve: Y^%d + Y + X^%d = 0 (q=%d)\n", q, q + 1, q);
-    } else if (!strcmp(curve_name, "cab")) {
-      int a = bbgs_a, b = bbgs_b;
-      /* a and b are independent curve parameters; m only selects GF(2^m).
-       * The practical upper bound here is the genus capacity of this build,
-       * not a special list of (a,b) pairs.  Use 64-bit arithmetic before
-       * multiplying to avoid overflow on invalid command-line values. */
-      long long cab_genus = (a >= 2 && b >= 2)
-                                ? ((long long)(a - 1) * (b - 1)) / 2
-                                : -1;
-      if (a < 2 || b < 2 || gcdi(a, b) != 1 ||
-          cab_genus < 0 || cab_genus >= MAXGENUS) {
-        fprintf(stderr,
-                "Miura C_ab requires coprime a,b >= 2 and genus "
-                "(a-1)(b-1)/2 < %d in this build\n",
-                MAXGENUS);
-        return 1;
-      }
-      if (cab_lower && !*cab_lower) {
-        fprintf(stderr, "--cab-terms must contain at least one lower term\n");
-        return 1;
-      }
-      cab_a = a;
-      cab_b = b;
-      int used = snprintf(tbuf, sizeof tbuf, "%d,0;0,%d;1,0;0,1;0,0", b, a);
-      if (cab_lower) {
-        char *copy = strdup(cab_lower);
-        if (!copy) return 1;
-        int seen_i[MAXTERM], seen_j[MAXTERM], nseen = 5;
-        seen_i[0] = b; seen_j[0] = 0;
-        seen_i[1] = 0; seen_j[1] = a;
-        seen_i[2] = 1; seen_j[2] = 0;
-        seen_i[3] = 0; seen_j[3] = 1;
-        seen_i[4] = 0; seen_j[4] = 0;
-        char *saveptr = NULL;
-        for (char *tok = strtok_r(copy, ";", &saveptr); tok;
-             tok = strtok_r(NULL, ";", &saveptr)) {
-          int i, j, c = 1;
-          int nread = sscanf(tok, "%d,%d,%d", &i, &j, &c);
-          if (nread < 2 || i < 0 || j < 0 ||
-              (long long)a * i + (long long)b * j >= (long long)a * b ||
-              c <= 0 || c >= FS || nseen >= MAXTERM) {
-            fprintf(stderr, "invalid C_ab lower term '%s': require i,j[,coef], ai+bj<ab, coef in 1..%d\n", tok, FS-1);
-            free(copy);
-            return 1;
-          }
-          for (int z = 0; z < nseen; ++z)
-            if (seen_i[z] == i && seen_j[z] == j) {
-              fprintf(stderr, "duplicate C_ab monomial (%d,%d); lower terms are additive and must be unique\n", i, j);
-              free(copy);
-              return 1;
-            }
-          seen_i[nseen] = i; seen_j[nseen] = j; nseen++;
-          int n = snprintf(tbuf + used, sizeof tbuf - (size_t)used,
-                           ";%d,%d,%d", i, j, c);
-          if (n < 0 || (size_t)n >= sizeof tbuf - (size_t)used) {
-            free(copy);
-            fprintf(stderr, "C_ab term list exceeds buffer\n");
-            return 1;
-          }
-          used += n;
-        }
-        free(copy);
-      }
-      if (used < 0 || (size_t)used >= sizeof tbuf) return 1;
-      terms = tbuf;
-      printf("# Miura C_ab curve: y^%d + x^%d + x + y + 1", a, b);
-      if (cab_lower) printf(" + [%s]", cab_lower);
-      printf(" = 0 over GF(2^%d)\n", m_bits);
-      printf("# pole weights: w(x)=%d, w(y)=%d; genus=(a-1)(b-1)/2=%lld\n",
-             a, b, cab_genus);
-    } else if (!strcmp(curve_name, "klein")) {
-      /* Klein quartic X^3 Y + Y^3 Z + Z^3 X = 0.
-       * In the affine chart Z=1 this is x^3 y + y^3 + x = 0.
-       * The common curve engine performs its usual model normalisation. */
-      terms = "3,1;0,3;1,0";
-      terms_set = 1; /* run the custom-model normaliser for this affine form */
-      printf("# Klein quartic: X^3 Y + Y^3 Z + Z^3 X = 0\n"
-             "# affine chart Z=1: x^3 y + y^3 + x = 0\n");
     } else {
       fprintf(stderr,
-              "--curve must be bbgs, hermitian, suzuki, klein or cab (or use --terms)\n");
+              "--curve must be bbgs, hermitian or suzuki (or use --terms)\n");
       return 1;
     }
   }
@@ -7393,22 +6928,6 @@ int noize_run(int argc, char **argv) {
       tok = strtok(NULL, ";");
     }
     free(s);
-  }
-  if (cab_a > 0) {
-    int have_xb = 0, have_ya = 0;
-    for (int t = 0; t < T; ++t) {
-      if (TX[t] == cab_b && TY[t] == 0 && TC[t] == 1) have_xb++;
-      else if (TX[t] == 0 && TY[t] == cab_a && TC[t] == 1) have_ya++;
-      else if ((long long)cab_a * TX[t] + (long long)cab_b * TY[t] >=
-               (long long)cab_a * cab_b) {
-        fprintf(stderr, "C_ab lower term (%d,%d) is not below weight ab\n", TX[t], TY[t]);
-        return 1;
-      }
-    }
-    if (have_xb != 1 || have_ya != 1 || T > MAXTERM) {
-      fprintf(stderr, "C_ab model must contain exactly x^b and y^a with coefficient 1\n");
-      return 1;
-    }
   }
   if (terms_set && !hermitian_q)
     cv_normalize(polespec == NULL && place_req < 0 && use_newton);
@@ -7459,50 +6978,9 @@ int noize_run(int argc, char **argv) {
   }
   genus_g = build_edges();
   int ng_orb = ne_inf_orbits();
-  if (cab_a > 0) {
-    int expected_g = ((cab_a - 1) * (cab_b - 1)) / 2;
-    int inf_places = 0, rational_inf_places = 0;
-    for (int q = 0; q < ng_orb; ++q)
-      if (ed[pl[q].edge].inf) {
-        inf_places++;
-        if (pl[q].d == 1) rational_inf_places++;
-      }
-    if (genus_g != expected_g || inf_places != 1 ||
-        rational_inf_places != 1) {
-      fprintf(stderr,
-              "C_ab assumptions not met by this model: Newton genus=%d "
-              "(expected %d), infinity places=%d, rational infinity places=%d\n",
-              genus_g, expected_g, inf_places, rational_inf_places);
-      return 1;
-    }
-    printf("# C_ab structural checks: genus formula OK; exactly one rational "
-           "place at infinity OK\n");
-  }
   GENUS = genus_g;
   double ts = now();
   enumerate_points();
-  if (cab_a > 0) {
-    int singular_rational = 0;
-    for (int k = 0; k < npts; ++k) {
-      fe fx = 0, fy = 0;
-      for (int t = 0; t < T; ++t) {
-        if (TX[t] > 0 && (TX[t] & 1))
-          fx ^= mul(TC[t], mono_eval(PXv[k], PYv[k], TX[t] - 1, TY[t]));
-        if (TY[t] > 0 && (TY[t] & 1))
-          fy ^= mul(TC[t], mono_eval(PXv[k], PYv[k], TX[t], TY[t] - 1));
-      }
-      if (fx == 0 && fy == 0) {
-        singular_rational++;
-        fprintf(stderr, "C_ab model has an affine GF(2^%d)-rational singularity at (%u,%u)\n",
-                m_bits, (unsigned)PXv[k], (unsigned)PYv[k]);
-      }
-    }
-    if (singular_rational) {
-      fprintf(stderr, "C_ab model rejected: affine nonsingularity convention violated at a rational point\n");
-      return 1;
-    }
-    puts("# C_ab affine check: no GF(2^m)-rational singular points (geometric nonsingularity remains a model assumption)");
-  }
   int nfull = npts;
   if (half)
     len_req = npts / 2;
@@ -7541,11 +7019,7 @@ int noize_run(int argc, char **argv) {
              "structure here\n",
              FM, qfam);
   }
-  print_limits(GENUS, npts, concat_inner ? 0 : nerr);
-  if (suggest_param_mode) {
-    print_suggest_params(GENUS, npts, nerr);
-    return 0;
-  }
+  print_limits(GENUS, npts, nerr);
   if (only_list)
     return 0;
   /*
@@ -7568,21 +7042,14 @@ int noize_run(int argc, char **argv) {
   if (run_common_binary) {
     run_fr = run_bms = run_vote = run_frvote = 0;
   }
-  if ((concat_inner ? nerr < 0 : nerr < 1) ||
-      (!concat_inner && nerr > MAXT - 2)) {
-    if (concat_inner)
-      fprintf(stderr, "--errors must be nonnegative for concatenation\n");
-    else
-      fprintf(stderr, "--errors out of range (1..%d)\n", MAXT - 2);
+  if (nerr < 1 || nerr > MAXT - 2) {
+    fprintf(stderr, "--errors out of range (1..%d)\n", MAXT - 2);
     return 1;
   }
   int mult[MAXORB];
   memset(mult, 0, sizeof mult);
 
   /* ===================== choose the code ===================== */
-  /* Multi-point construction is opt-in only.  The default path is the
-   * one-point Newton-polygon basis; never silently switch algorithms merely
-   * because this curve has no Newton-certifiable rational pole. */
   int multi = (polespec != NULL);
   int nvirt = 0;
   if (use_newton)
@@ -7590,37 +7057,40 @@ int noize_run(int argc, char **argv) {
       if (!ed[k].inf && ed[k].len == 1)
         nvirt++;
   if (!multi && nrat == 0 && nvirt == 0) {
-    fprintf(stderr,
-            "ERROR: no rational one-point place is available for the Newton "
-            "basis on this curve.\n"
-            "       Multi-point construction is opt-in; specify --pole "
-            "explicitly to use it.\n");
-    return 1;
+    multi = 1;
+    printf("# no rational place at infinity: no one-point code with a pole at "
+           "a rational point on this model.\n"
+           "# fallback: multi-point divisor supported on the lowest-degree "
+           "Galois orbit, decoded by the basic algorithm.\n");
+  } else if (!multi && place_req < 0 && use_newton &&
+             !any_newton_place(GENUS)) {
+    /* rational places exist, but none lies on a primitive edge whose
+     * Riemann-Roch space the Newton engine can certify (e.g. all points at
+     * infinity share an edge of lattice length > 1, or several places at
+     * infinity constrain the monomials).  Do not give up: the multi-point
+     * path computes L(G) from Laurent expansions and works on any such
+     * model. */
+    multi = 1;
+    printf("# no one-point place on this model can be certified by the Newton "
+           "engine.\n"
+           "# fallback: multi-point divisor supported on the lowest-degree "
+           "Galois orbit at infinity, decoded by the basic algorithm "
+           "(t <= (deg G - 3g + 1)/2).\n");
   }
-  if (encode_requested && !multi && !concat_inner) {
-    fprintf(stderr, "ERROR: -encode is available only for the multi-point "
-                    "-basic path (use --pole).\n");
+  if (encode_requested && !multi) {
+    fprintf(stderr, "ERROR: -encode is available only for the multi-point -basic path (use --pole).\n");
     return 1;
   }
 
   if (multi) {
-    /* ---------- multi-point: basic Niederreiter syndrome decoding ----------
-     */
-    /* For concatenation, nerr counts binary channel errors, not AG-symbol
-       errors.  The AG divisor only needs to support the outer parity-check
-       construction; do not size its Riemann--Roch split using bit errors. */
-    int ag_t = concat_inner ? 0 : nerr;
+    /* ---------- multi-point: basic Niederreiter syndrome decoding ---------- */
     int degG = 0;
     if (polespec) {
       char *s = strdup(polespec), *tok = strtok(s, ",");
       while (tok) {
         int id, mm;
         if (sscanf(tok, "E%d:%d", &id, &mm) == 2) {
-          if (mm <= 0) {
-            fprintf(stderr, "ERROR: pole multiplicities must be positive\n");
-            free(s);
-            return 1;
-          }
+          if (mm <= 0) { fprintf(stderr, "ERROR: pole multiplicities must be positive\n"); free(s); return 1; }
           if (id < 0 || id >= ne || !ed[id].inf) {
             fprintf(stderr, "E%d is not an edge at infinity\n", id);
             free(s);
@@ -7630,11 +7100,7 @@ int noize_run(int argc, char **argv) {
             if (pl[q].edge == id)
               mult[q] = mm;
         } else if (sscanf(tok, "#%d:%d", &id, &mm) == 2) {
-          if (mm <= 0) {
-            fprintf(stderr, "ERROR: pole multiplicities must be positive\n");
-            free(s);
-            return 1;
-          }
+          if (mm <= 0) { fprintf(stderr, "ERROR: pole multiplicities must be positive\n"); free(s); return 1; }
           if (id < 0 || id >= ng_orb) {
             fprintf(stderr, "no place #%d\n", id);
             free(s);
@@ -7653,26 +7119,24 @@ int noize_run(int argc, char **argv) {
       for (int q = 1; q < ng_orb; ++q)
         if (pl[q].d < pl[best].d)
           best = q;
-      int need = 2 * ag_t + 3 * GENUS + 4;
+      int need = 2 * nerr + 3 * GENUS + 4;
       mult[best] = (need + pl[best].d - 1) / pl[best].d;
     }
     for (int q = 0; q < ng_orb; ++q)
       degG += mult[q] * pl[q].d;
-    int need = 2 * ag_t + 3 * GENUS - 1;
+    int need = 2 * nerr + 3 * GENUS - 1;
     printf("# multi-point divisor G: deg G = %d, designed distance >= %d; "
-           "%s needs deg G >= %d for t = %d\n",
-           degG, degG - 2 * GENUS + 2,
-           concat_inner ? "AG/Goppa outer construction" : "basic algorithm",
-           need, ag_t);
+           "basic algorithm needs deg G >= %d for t = %d\n",
+           degG, degG - 2 * GENUS + 2, need, nerr);
     if (degG < need) {
       fprintf(
           stderr,
-          "deg G too small for %d AG errors with the basic algorithm (tau = %d)\n",
-          ag_t, (degG - 3 * GENUS + 1) / 2);
+          "deg G too small for %d errors with the basic algorithm (tau = %d)\n",
+          nerr, (degG - 3 * GENUS + 1) / 2);
       return 1;
     }
     /* split G = F + H with deg F >= t+g and deg H >= t+2g-1 */
-    int lo = ag_t + GENUS, hi = degG - ag_t - 2 * GENUS + 1,
+    int lo = nerr + GENUS, hi = degG - nerr - 2 * GENUS + 1,
         target = (lo + hi) / 2;
     int fm[MAXORB], hm[MAXORB], degF = 0;
     for (int q = 0; q < ng_orb; ++q) {
@@ -7701,28 +7165,22 @@ int noize_run(int argc, char **argv) {
     }
     printf("# splitting G = F + H: deg F = %d (>= t+g = %d), deg H = %d (>= "
            "t+2g-1 = %d)\n",
-           degF, lo, degG - degF, ag_t + 2 * GENUS - 1);
+           degF, lo, degG - degF, nerr + 2 * GENUS - 1);
     LSp LG = {0}, LF = {0}, LH = {0};
     double t0 = now();
     if (solve_L(mult, -1, Jstep, Jmax, 0, &LG) != 0) {
-      fprintf(stderr, "ERROR: could not certify a complete basis of L(G); "
-                      "multi-point construction aborted\n");
+      fprintf(stderr, "ERROR: could not certify a complete basis of L(G); multi-point construction aborted\n");
       free(LG.B);
       return 1;
     }
     if (solve_L(fm, -1, Jstep, Jmax, 0, &LF) != 0) {
-      fprintf(stderr, "ERROR: could not certify a complete basis of L(F); "
-                      "multi-point construction aborted\n");
-      free(LG.B);
-      free(LF.B);
+      fprintf(stderr, "ERROR: could not certify a complete basis of L(F); multi-point construction aborted\n");
+      free(LG.B); free(LF.B);
       return 1;
     }
     if (solve_L(hm, -1, Jstep, Jmax, 0, &LH) != 0) {
-      fprintf(stderr, "ERROR: could not certify a complete basis of L(H); "
-                      "multi-point construction aborted\n");
-      free(LG.B);
-      free(LF.B);
-      free(LH.B);
+      fprintf(stderr, "ERROR: could not certify a complete basis of L(H); multi-point construction aborted\n");
+      free(LG.B); free(LF.B); free(LH.B);
       return 1;
     }
     printf("# dim L(G) = %d, dim L(F) = %d, dim L(H) = %d  (%.2f s)\n", LG.dim,
@@ -7730,40 +7188,19 @@ int noize_run(int argc, char **argv) {
     fe *VG = eval_space(&LG), *VF = eval_space(&LF), *VH = eval_space(&LH);
     int rG = LG.dim, dF = LF.dim, dH = LH.dim;
     if (!VG || !VF || !VH) {
-      fprintf(stderr,
-              "ERROR: could not allocate one or more evaluation matrices\n");
-      free(LG.B);
-      free(LF.B);
-      free(LH.B);
-      free(VG);
-      free(VF);
-      free(VH);
+      fprintf(stderr, "ERROR: could not allocate one or more evaluation matrices\n");
+      free(LG.B); free(LF.B); free(LH.B); free(VG); free(VF); free(VH);
       return 1;
     }
     if (rG <= 0 || rG >= npts || dF <= 0 || dH <= 0) {
-      fprintf(
-          stderr,
-          "ERROR: invalid evaluation dimensions (rG=%d, dF=%d, dH=%d, n=%d)\n",
-          rG, dF, dH, npts);
-      free(LG.B);
-      free(LF.B);
-      free(LH.B);
-      free(VG);
-      free(VF);
-      free(VH);
+      fprintf(stderr, "ERROR: invalid evaluation dimensions (rG=%d, dF=%d, dH=%d, n=%d)\n", rG, dF, dH, npts);
+      free(LG.B); free(LF.B); free(LH.B); free(VG); free(VF); free(VH);
       return 1;
     }
     fe *R0 = malloc(sizeof(fe) * (size_t)npts * rG);
     if (!R0 || right_inverse(VG, rG, npts, R0) != 0) {
-      fprintf(stderr, "ERROR: evaluation map L(G) -> GF(q)^n is not injective "
-                      "or right-inverse construction failed\n");
-      free(LG.B);
-      free(LF.B);
-      free(LH.B);
-      free(VG);
-      free(VF);
-      free(VH);
-      free(R0);
+      fprintf(stderr, "ERROR: evaluation map L(G) -> GF(q)^n is not injective or right-inverse construction failed\n");
+      free(LG.B); free(LF.B); free(LH.B); free(VG); free(VF); free(VH); free(R0);
       return 1;
     }
     /* Niederreiter mode needs only the parity-check matrix VG and its
@@ -7774,65 +7211,25 @@ int noize_run(int argc, char **argv) {
     if (encode_requested) {
       fe *VGwork = malloc(sizeof(fe) * (size_t)rG * npts);
       if (!VGwork) {
-        fprintf(stderr,
-                "ERROR: out of memory while constructing generator matrix\n");
-        free(R0);
-        free(LG.B);
-        free(LF.B);
-        free(LH.B);
-        free(VG);
-        free(VF);
-        free(VH);
+        fprintf(stderr, "ERROR: out of memory while constructing generator matrix\n");
+        free(R0); free(LG.B); free(LF.B); free(LH.B); free(VG); free(VF); free(VH);
         return 1;
       }
       memcpy(VGwork, VG, sizeof(fe) * (size_t)rG * npts);
       kcode = nullspace_gf(VGwork, rG, npts, &Gen);
       free(VGwork);
       if (kcode != npts - rG || !Gen) {
-        fprintf(stderr,
-                "ERROR: generator dimension mismatch (got %d, expected %d)\n",
-                kcode, npts - rG);
-        free(Gen);
-        free(R0);
-        free(LG.B);
-        free(LF.B);
-        free(LH.B);
-        free(VG);
-        free(VF);
-        free(VH);
+        fprintf(stderr, "ERROR: generator dimension mismatch (got %d, expected %d)\n", kcode, npts-rG);
+        free(Gen); free(R0); free(LG.B); free(LF.B); free(LH.B); free(VG); free(VF); free(VH);
         return 1;
       }
       for (int s = 0; s < rG; ++s)
         for (int j = 0; j < kcode; ++j)
-          if (dotv(VG + (size_t)s * npts, Gen + (size_t)j * npts, npts)) {
-            fprintf(
-                stderr,
-                "ERROR: generated basis fails parity-check row %d, vector %d\n",
-                s, j);
-            free(Gen);
-            free(R0);
-            free(LG.B);
-            free(LF.B);
-            free(LH.B);
-            free(VG);
-            free(VF);
-            free(VH);
+          if (dotv(VG + (size_t)s*npts, Gen + (size_t)j*npts, npts)) {
+            fprintf(stderr, "ERROR: generated basis fails parity-check row %d, vector %d\n", s, j);
+            free(Gen); free(R0); free(LG.B); free(LF.B); free(LH.B); free(VG); free(VF); free(VH);
             return 1;
           }
-    }
-    if (concat_inner) {
-      int rc = ag_concat_run(Gen, VG, npts, kcode, rG, m_bits,
-                             concat_inner, poly, trials, nerr, verbose,
-                             show_values, concat_burst, concat_interleave);
-      free(Gen);
-      free(R0);
-      free(LG.B);
-      free(LF.B);
-      free(LH.B);
-      free(VG);
-      free(VF);
-      free(VH);
-      return rc;
     }
     printf("# code: n = %d, check rows = %d, k = %d, designed distance >= %d, "
            "setup %.2f s\n",
@@ -7841,27 +7238,11 @@ int noize_run(int argc, char **argv) {
     fe *codeword = encode_requested ? calloc((size_t)npts, sizeof(fe)) : NULL;
     fe *r = calloc((size_t)npts, sizeof(fe));
     fe *sigma = malloc(sizeof(fe) * rG), *estar = malloc(sizeof(fe) * npts);
-    fe *Mt = malloc(sizeof(fe) * (size_t)dH * dF),
-       *AE = malloc(sizeof(fe) * (size_t)dF * npts);
-    if (!err || (encode_requested && !codeword) || !r || !sigma || !estar ||
-        !Mt || !AE) {
-      fprintf(stderr,
-              "ERROR: out of memory in multi-point Niederreiter decoder\n");
-      free(err);
-      free(codeword);
-      free(r);
-      free(sigma);
-      free(estar);
-      free(Mt);
-      free(AE);
-      free(Gen);
-      free(R0);
-      free(LG.B);
-      free(LF.B);
-      free(LH.B);
-      free(VG);
-      free(VF);
-      free(VH);
+    fe *Mt = malloc(sizeof(fe) * (size_t)dH * dF), *AE = malloc(sizeof(fe) * (size_t)dF * npts);
+    if (!err || (encode_requested && !codeword) || !r || !sigma || !estar || !Mt || !AE) {
+      fprintf(stderr, "ERROR: out of memory in multi-point Niederreiter decoder\n");
+      free(err); free(codeword); free(r); free(sigma); free(estar); free(Mt); free(AE);
+      free(Gen); free(R0); free(LG.B); free(LF.B); free(LH.B); free(VG); free(VF); free(VH);
       return 1;
     }
     int okc = 0;
@@ -7872,10 +7253,9 @@ int noize_run(int argc, char **argv) {
         /* Optional conventional AG-codeword round-trip test. */
         for (int j = 0; j < kcode; ++j) {
           fe msg = (fe)(rnd() % (uint64_t)FS);
-          if (!msg)
-            continue;
+          if (!msg) continue;
           for (int k = 0; k < npts; ++k)
-            codeword[k] ^= mul(msg, Gen[(size_t)j * npts + k]);
+            codeword[k] ^= mul(msg, Gen[(size_t)j*npts + k]);
         }
       }
       for (int k = 0; k < npts; ++k)
@@ -7887,7 +7267,7 @@ int noize_run(int argc, char **argv) {
       {
 #pragma omp for schedule(static)
         for (int s = 0; s < rG; ++s)
-          sigma[s] = dotv(VG + (size_t)s * npts, r, npts);
+          sigma[s] = dotv(VG + (size_t)s*npts, r, npts);
 #pragma omp for schedule(static)
         for (int k = 0; k < npts; ++k) {
           fe acc = 0;
@@ -7903,7 +7283,8 @@ int noize_run(int argc, char **argv) {
 #pragma omp for schedule(static)
         for (int z = 0; z < dH * dF; ++z) {
           int b = z / dF, a = z - b * dF;
-          Mt[z] = dotv(AE + (size_t)a * npts, VH + (size_t)b * npts, npts);
+          Mt[z] = dotv(AE + (size_t)a * npts,
+                       VH + (size_t)b * npts, npts);
         }
       }
       fe *ker;
@@ -7939,8 +7320,7 @@ int noize_run(int argc, char **argv) {
         ok = (same == NUM_ERRORS && nfound == NUM_ERRORS);
         if (ok) {
           /* Correct the received word.  In default Niederreiter mode the
-             transmitted vector is zero; with -encode it is a random codeword.
-           */
+             transmitted vector is zero; with -encode it is a random codeword. */
           for (int c = 0; c < nz; ++c)
             r[Z[c]] ^= val[c];
           if (encode_requested) {
@@ -7948,10 +7328,7 @@ int noize_run(int argc, char **argv) {
               ok = 0;
           } else {
             for (int k = 0; k < npts; ++k)
-              if (r[k] != 0) {
-                ok = 0;
-                break;
-              }
+              if (r[k] != 0) { ok = 0; break; }
           }
         }
       }
@@ -7964,52 +7341,18 @@ int noize_run(int argc, char **argv) {
       free(val);
     }
     if (encode_requested)
-      printf("# BASIC: %d of %d optional encode -> corrupt -> decode -> "
-             "exact-recovery trials succeeded (%d errors)\n",
+      printf("# BASIC: %d of %d optional encode -> corrupt -> decode -> exact-recovery trials succeeded (%d errors)\n",
              okc, trials, NUM_ERRORS);
     else
-      printf("# BASIC: %d of %d Niederreiter syndrome -> decode -> "
-             "zero-error-vector recovery trials succeeded (%d errors)\n",
+      printf("# BASIC: %d of %d Niederreiter syndrome -> decode -> zero-error-vector recovery trials succeeded (%d errors)\n",
              okc, trials, NUM_ERRORS);
-    free(err);
-    free(codeword);
-    free(r);
-    free(sigma);
-    free(estar);
-    free(Mt);
-    free(AE);
-    free(Gen);
-    free(R0);
-    free(LG.B);
-    free(LF.B);
-    free(LH.B);
-    free(VG);
-    free(VF);
-    free(VH);
+    free(err); free(codeword); free(r); free(sigma); free(estar); free(Mt); free(AE);
+    free(Gen); free(R0); free(LG.B); free(LF.B); free(LH.B); free(VG); free(VF); free(VH);
     return okc == trials ? 0 : 1;
   }
 
   /* ---------- one-point codes ---------- */
   int M = Mreq;
-  if (concat_inner && M <= 0) {
-    /* For a one-point concatenated outer code, leave 2g+1 parity checks
-     * (Riemann--Roch gives k=M+1-g).  This is a conservative default with
-     * useful erasure capacity; users may tune it explicitly with --M. */
-    M = npts - GENUS - 2;
-    if (M < 2 * GENUS - 1) {
-      fprintf(stderr,
-              "ERROR: one-point AG/Goppa concatenation needs more rational "
-              "evaluation points: n=%d, g=%d; default M=%d is below "
-              "2g-1=%d. Increase the field/point count or use --pole for "
-              "the optional multi-point construction.\n",
-              npts, GENUS, M, 2 * GENUS - 1);
-      return 1;
-    }
-    printf("# one-point concatenation default: M=%d (outer parity checks "
-           "about %d)\n", M, npts - (M + 1 - GENUS));
-  }
-  if (run_ecp && M <= 0)
-    M = 2 * GENUS; /* choose the smallest one-point divisor for ECP bounds */
   if (M <= 0) {
     /* default: the smallest M for which FR/BMS (basic bound) AND voting all
      * correct nerr errors; if that does not fit, the voting minimum */
@@ -8023,25 +7366,6 @@ int noize_run(int argc, char **argv) {
              "bound\n",
              M, Mb);
     }
-  }
-  if (basis_compare_mode) {
-    if (Mreq <= 0) M = 2 * GENUS;
-    if (M < 2 * GENUS - 1) M = 2 * GENUS - 1;
-    int psel = -1;
-    if (place_req >= 0 && place_req < np && pl[place_req].d == 1 &&
-        pl[place_req].edge >= 0 && pl[place_req].edge < ne &&
-        ed[pl[place_req].edge].len == 1) psel = place_req;
-    if (psel < 0)
-      for (int pidx = 0; pidx < np; ++pidx)
-        if (pl[pidx].d == 1 && pl[pidx].edge >= 0 &&
-            pl[pidx].edge < ne && ed[pl[pidx].edge].len == 1) {
-          psel = pidx; break;
-        }
-    if (psel < 0) {
-      fprintf(stderr, "no rational place on a primitive Newton edge; cannot compare\n");
-      return 2;
-    }
-    return run_basis_compare(psel, M, Jmax);
   }
   if (M < 2 * GENUS)
     M = 2 * GENUS;
@@ -8057,22 +7381,16 @@ int noize_run(int argc, char **argv) {
     print_limits(GENUS, npts, nerr);
     return 1;
   }
-  if (!concat_inner && nerr > TAU_V && !run_common_binary && !run_ecp) {
+  if (nerr > TAU_V && !run_common_binary) {
     fprintf(stderr,
             "%d errors exceed tau_vote = %d for M = %d (need M >= %d)\n", nerr,
             TAU_V, M, 2 * nerr + 2 * GENUS);
     print_limits(GENUS, npts, nerr);
     return 1;
   }
-  if (concat_inner)
-    printf("# one-point AG/Goppa outer setup: M = %d, g = %d\n", M, GENUS);
-  else if (run_ecp)
-    printf("# one-point code: M = %d, g = %d, ECP requested for t = %d\n",
-           M, GENUS, NUM_ERRORS);
-  else
-    printf("# one-point code: M = %d, g = %d, basic algorithm t <= %d, with "
-           "majority voting t <= %d\n",
-           M, GENUS, TAU, TAU_V);
+  printf("# one-point code: M = %d, g = %d, basic algorithm t <= %d, with "
+         "majority voting t <= %d\n",
+         M, GENUS, TAU, TAU_V);
   if (npts <= M_EXT) {
     fprintf(stderr,
             "# the curve has only n = %d rational points, but M + g = %d >= n: "
@@ -8307,40 +7625,6 @@ int noize_run(int argc, char **argv) {
       free(ord);
     }
   }
-  if (concat_inner) {
-    /* One-point AG/Goppa concatenation: use the Newton basis functions as
-     * outer parity checks and let FR-VOTE decode their direct syndromes.
-     * No outer generator matrix or nullspace is constructed in this path. */
-    int kcode = 0;
-    for (int i = 0; i < nbasis; ++i)
-      if (basis[i].rho <= M)
-        kcode++;
-    int expected_k = M + 1 - GENUS;
-    if (kcode != expected_k || kcode <= 0 || kcode >= npts) {
-      fprintf(stderr,
-              "ERROR: one-point AG basis dimension mismatch: got k=%d, "
-              "Riemann-Roch expects %d (M=%d, g=%d).\n"
-              "       This curve/place does not provide a certified "
-              "one-point Newton basis for the requested divisor.\n",
-              kcode, expected_k, M, GENUS);
-      return 2;
-    }
-    printf("# one-point AG outer code: [n=%d,k=%d] over GF(2^%d), "
-           "Newton check functions; designed distance >= %d\n",
-           npts, npts - kcode, m_bits, M - 2 * GENUS + 2);
-    int rc = ag_concat_frvote_run(npts, kcode, m_bits, concat_inner, poly,
-                                  trials, nerr, verbose, show_values,
-                                  concat_burst, concat_interleave);
-    for (int i = 0; i < nbasis; ++i)
-      free(basis[i].val);
-    if (via_newton[best]) {
-      free(NB[best].rho);
-      free(NB[best].ei);
-      free(NB[best].ej);
-    }
-    return rc;
-  }
-
   init_semigroup();
   ASHIFT = basis[1].rho;
   ROW_MAX = M_SYND - ASHIFT;
@@ -8360,7 +7644,7 @@ int noize_run(int argc, char **argv) {
            now() - t0);
   }
   fe *r = malloc(sizeof(fe) * npts);
-  int cnt_fr = 0, cnt_bms = 0, cnt_vote = 0, cnt_frvote = 0, cnt_ecp = 0;
+  int cnt_fr = 0, cnt_bms = 0, cnt_vote = 0, cnt_frvote = 0;
   int quiet = trials > 1;
   for (int tr = 0; tr < trials; ++tr) {
     if (api_mode) {
@@ -8430,19 +7714,6 @@ int noize_run(int argc, char **argv) {
            "(expected to "
            "fail)");
     int okf = 1, okb = 1, okv = 1, okfv = 1;
-    int okecp = 1;
-    if (run_ecp) {
-      int ep[MAXT], en=0; fe ev[MAXT];
-      double te=now();
-      okecp=ecp_ag_decode(npts,M,GENUS,NUM_ERRORS,recv,ep,ev,&en);
-      int same=0;
-      if (okecp) for (int q=0;q<en;q++) for (int e=0;e<NUM_ERRORS;e++)
-        if (ep[q]==true_pos[e] && ev[q]==true_val[e]) same++;
-      okecp = okecp && en==NUM_ERRORS && same==NUM_ERRORS;
-      cnt_ecp += okecp;
-      if (!quiet) printf("# ECP  %d of %d errors recovered with correct values -> %s (%.3f s)\n",
-                         same,NUM_ERRORS,okecp?"OK":"FAILED",now()-te);
-    }
     if (run_frvote) {
       decode_fr_vote(&res_frvote, verbose, quiet);
       okfv = verify("FR-VOTE", &res_frvote, quiet);
@@ -8516,8 +7787,6 @@ int noize_run(int argc, char **argv) {
              run_vote ? (okv ? "ok" : "FAIL") : "n/a");
       if (run_frvote)
         printf("# trial %d: FR-VOTE %s\n", tr + 1, okfv ? "ok" : "FAIL");
-      if (run_ecp)
-        printf("# trial %d: ECP %s\n", tr + 1, okecp ? "ok" : "FAIL");
     }
   }
   if (trials > 1) {
@@ -8539,17 +7808,15 @@ int noize_run(int argc, char **argv) {
            trials, NUM_ERRORS, sf, sb, sv);
     if (run_frvote)
       printf("# FR-VOTE: %d/%d\n", cnt_frvote, trials);
-    if (run_ecp)
-      printf("# ECP: %d/%d\n", cnt_ecp, trials);
   }
   if (via_newton[best])
     free(NB[best].rho); /* ei/ej stay referenced by bas_ei/bas_ej */
   return 0;
 }
 int noize_decode(int argc, char **argv, const uint16_t *received,
-                 size_t received_len, size_t *error_positions,
-                 uint16_t *error_values, size_t output_capacity,
-                 size_t *error_count) {
+                     size_t received_len, size_t *error_positions,
+                     uint16_t *error_values, size_t output_capacity,
+                     size_t *error_count) {
   if (!argv || argc < 1 || !received || !error_count ||
       (output_capacity && (!error_positions || !error_values)))
     return -1;
@@ -8582,8 +7849,7 @@ int noize_decode(int argc, char **argv, const uint16_t *received,
 #ifndef noize_NO_MAIN
 /* Unified dispatcher is defined at the end of this file. */
 #endif
-/* ================= classical-code module (namespaced from et.c) ============
- */
+/* ================= classical-code module (namespaced from et.c) ============ */
 #define CODES_NO_MAIN
 #define fe et_fe
 #define Poly et_Poly
@@ -8606,13 +7872,7 @@ int noize_decode(int argc, char **argv, const uint16_t *received,
  *   goppa    binary classical Goppa code Gamma(L,g), g irreducible, corrects
  *            t = deg g errors: extended Euclid on the key equation modulo g^2
  *            (Patterson-equivalent, no square roots needed)
- *   alt      random binary alternant code (alpha_i, y_i random), t = floor(r/2)
- *   srivastava  original Srivastava alternant (multiplicity 1, z_i=alpha_i^mu)
- *   gs       generalized Srivastava alternant, with s poles and multiplicity t
- *            (designed distance >= s*t+1); BM by default, generic EEA via -eea
- *   ldpc     regular LDPC code (n, dv, dc, seed), systematic encoding, soft
- *            sum-product / normalized min-sum belief-propagation decoding
- *            (also usable as the inner code of product/concat)
+ *   alt      random binary alternant code (alpha_i, y_i random), t = r/2
  *   rm       binary Reed-Muller code RM(r,m) = [2^m, sum_{i<=r} C(m,i),
  *            2^(m-r)], Reed majority-logic decoding (corrects 2^(m-r-1)-1)
  *   hadamard Hadamard code [2^m, m, 2^(m-1)]; with -fht also RM(1,m): maximum-
@@ -8645,9 +7905,8 @@ int noize_decode(int argc, char **argv, const uint16_t *received,
 
 typedef uint16_t fe;
 
-#define MAXM 12 /* GF(2^m), m <= 12 (fe is 16 bit)                      */
-#define ET_PMAXD                                                               \
-  1100 /* maximum polynomial degree (EXTENSION_POINT)           */
+#define MAXM 12   /* GF(2^m), m <= 12 (fe is 16 bit)                      */
+#define ET_PMAXD 1100 /* maximum polynomial degree (EXTENSION_POINT)           */
 
 static double now(void) {
   struct timespec ts;
@@ -8700,8 +7959,9 @@ typedef struct {
   fe *exp, *log;
 } GF;
 
-static const unsigned DEFPOLY[13] = {
-    0, 0, 0x7, 0xB, 0x13, 0x25, 0x43, 0x89, 0x11D, 0x211, 0x409, 0x805, 0x1053};
+static const unsigned DEFPOLY[13] = {0,    0,     0x7,   0xB,   0x13,
+                                     0x25, 0x43,  0x89,  0x11D, 0x211,
+                                     0x409, 0x805, 0x1053};
 
 static GF *gf_new(int m, unsigned poly) {
   if (m < 2 || m > MAXM)
@@ -8736,9 +7996,7 @@ static inline fe gmul(const GF *F, fe a, fe b) {
   return (a && b) ? F->exp[F->log[a] + F->log[b]] : 0;
 }
 static inline fe ginv(const GF *F, fe a) { return F->exp[F->ord - F->log[a]]; }
-static inline fe gdiv(const GF *F, fe a, fe b) {
-  return gmul(F, a, ginv(F, b));
-}
+static inline fe gdiv(const GF *F, fe a, fe b) { return gmul(F, a, ginv(F, b)); }
 static fe gpow(const GF *F, fe a, long long n) {
   if (n == 0)
     return 1;
@@ -8756,8 +8014,7 @@ static fe gfrob(const GF *F, fe a, int i) { /* a^(2^i) = a^[i] */
 }
 static fe grand_nz(const GF *F) { return (fe)(1 + rnd() % (uint64_t)F->ord); }
 
-/* ================= polynomials over GF(2^m); deg = -1 is the zero poly =====
- */
+/* ================= polynomials over GF(2^m); deg = -1 is the zero poly ===== */
 typedef struct {
   int deg;
   fe c[ET_PMAXD + 1];
@@ -8953,8 +8210,7 @@ static unsigned b2_reduce(const B2 *b, unsigned v, unsigned *mask) {
 /* ================= Berlekamp-Massey ================= */
 /* shortest LFSR for u[0..N-1]; C[0..N] = connection poly (C[0]=1); returns L */
 static int bm(const GF *F, const fe *u, int N, fe *C) {
-  fe *B = calloc((size_t)N + 2, sizeof(fe)),
-     *Tt = calloc((size_t)N + 2, sizeof(fe));
+  fe *B = calloc((size_t)N + 2, sizeof(fe)), *Tt = calloc((size_t)N + 2, sizeof(fe));
   memset(C, 0, sizeof(fe) * (size_t)(N + 1));
   C[0] = 1;
   B[0] = 1;
@@ -9001,8 +8257,7 @@ static int bm(const GF *F, const fe *u, int N, fe *C) {
 static int alt_decode(const GF *F, int n, const fe *al, const fe *y, int r,
                       const fe *rcv, const uint8_t *era, int *epos, fe *eval) {
   int res = -1;
-  fe *S = calloc((size_t)r + 1, sizeof(fe)),
-     *T = calloc((size_t)r + 1, sizeof(fe)),
+  fe *S = calloc((size_t)r + 1, sizeof(fe)), *T = calloc((size_t)r + 1, sizeof(fe)),
      *C = calloc((size_t)r + 2, sizeof(fe));
   Poly *Gam = malloc(sizeof(Poly)), *Lam = malloc(sizeof(Poly)),
        *Psi = malloc(sizeof(Poly)), *Om = malloc(sizeof(Poly)),
@@ -9215,91 +8470,6 @@ static int altc_decode_bm(const AltCode *A, const uint8_t *rcv,
   }
   return c;
 }
-/* Generic binary alternant decoder using the extended Euclidean algorithm.
- * For S(x)=sum_j s_j x^j, solve Lambda*S = Omega (mod x^r), with
- * deg(Lambda)<=floor(r/2), then Chien-search Lambda and apply Forney.
- * This is the EEA counterpart of alt_decode()'s Berlekamp-Massey path.
- * Erasures are deliberately rejected here; the BM path supports them. */
-static int altc_decode_eea(const AltCode *A, const uint8_t *rcv,
-                           uint8_t *out) {
-  const GF *F = A->F;
-  const int n = A->n, r = A->r, t = r / 2;
-  if (r < 1 || r > ET_PMAXD / 2)
-    return -1;
-  memcpy(out, rcv, (size_t)n);
-  Poly S, mod, r0, r1, t0, t1, q, rem, qt, t2, Lam, Om, dLam;
-  S.deg = r - 1;
-  memset(S.c, 0, sizeof(fe) * (size_t)r);
-  for (int i = 0; i < n; ++i) {
-    if (!rcv[i]) continue;
-    fe v = gmul(F, A->y[i], rcv[i]);
-    for (int j = 0; j < r; ++j) {
-      S.c[j] ^= v;
-      v = gmul(F, v, A->al[i]);
-    }
-  }
-  ptrim(&S);
-  if (S.deg < 0) return 0;
-
-  /* EEA: r0=x^r, r1=S; t0=0, t1=1. */
-  mod.deg = r;
-  memset(mod.c, 0, sizeof(fe) * (size_t)(r + 1));
-  mod.c[r] = 1;
-  pcopy(&r0, &mod);
-  pcopy(&r1, &S);
-  t0.deg = -1;
-  t1.deg = 0;
-  t1.c[0] = 1;
-  while (r1.deg >= (r + 1) / 2) {
-    if (r1.deg < 0) return -1;
-    pdivmod(F, &r0, &r1, &q, &rem);
-    pmul(F, &q, &t1, &qt);
-    padd(&t0, &qt, &t2);
-    pcopy(&r0, &r1);
-    pcopy(&r1, &rem);
-    pcopy(&t0, &t1);
-    pcopy(&t1, &t2);
-    if (t1.deg > t) return -1;
-  }
-  if (t1.deg < 1 || t1.deg > t || !t1.c[0]) return -1;
-  fe scale = ginv(F, t1.c[0]);
-  for (int j = 0; j <= t1.deg; ++j)
-    t1.c[j] = gmul(F, t1.c[j], scale);
-  pcopy(&Lam, &t1);
-
-  /* Omega = Lambda*S mod x^r. */
-  pmul(F, &Lam, &S, &Om);
-  if (Om.deg >= r) Om.deg = r - 1;
-  ptrim(&Om);
-  pderiv(&Lam, &dLam);
-
-  int cnt = 0, roots = 0;
-  for (int i = 0; i < n; ++i) {
-    if (!A->al[i]) return -1;
-    fe x = ginv(F, A->al[i]);
-    if (peval(F, &Lam, x)) continue;
-    ++roots;
-    fe den = peval(F, &dLam, x);
-    if (!den) return -1;
-    fe num = gmul(F, A->al[i], peval(F, &Om, x));
-    fe e = gdiv(F, gdiv(F, num, den), A->y[i]);
-    if (e != 1) return -1; /* this module is a binary code */
-    A->pos[cnt] = i;
-    A->val[cnt] = e;
-    out[i] ^= 1;
-    ++cnt;
-  }
-  if (roots != Lam.deg || cnt != Lam.deg) return -1;
-
-  /* Independent post-correction syndrome check. */
-  for (int j = 0; j < r; ++j) {
-    fe sum = 0;
-    for (int i = 0; i < n; ++i)
-      if (out[i]) sum ^= gmul(F, A->y[i], gpow(F, A->al[i], j));
-    if (sum) return -1;
-  }
-  return cnt;
-}
 /* S(z) = sum_{w_i=1} (z - alpha_i)^(-1) mod g^2 */
 static void goppa_syndrome(const AltCode *A, const uint8_t *w, Poly *S) {
   const GF *F = A->F;
@@ -9462,62 +8632,6 @@ static AltCode *make_goppa(int m, unsigned poly, int t, int n) {
   return A;
 }
 
-/* Generalized Srivastava / Srivastava binary alternant construction.
- * GS parity checks are z_i/(alpha_i-w_j)^ell, j=1..s, ell=1..mult.
- * In standard alternant form they have r=s*mult rows with
- * y_i=z_i/prod_j(alpha_i-w_j)^mult and a suitable polynomial basis.
- * The original Srivastava family is mult=1, z_i=alpha_i^mu. */
-static AltCode *make_srivastava(int m, unsigned poly, int s, int mult,
-                                int n, int mu, int original) {
-  GF *F = gf_new(m, poly);
-  if (s < 1 || mult < 1 || mult > ET_PMAXD / 2 ||
-      s > (ET_PMAXD / 2) / mult)
-    die("Srivastava requires s>=1, multiplicity>=1, and s*multiplicity<=%d",
-        ET_PMAXD / 2);
-  if (original && mult != 1)
-    die("the original Srivastava construction uses multiplicity 1");
-  if (s >= F->ord)
-    die("need fewer poles than nonzero field elements (s < 2^m-1)");
-
-  /* Choose distinct nonzero poles, then support points disjoint from them.
-   * Nonzero alpha values are required by the current Forney/Chien decoder. */
-  fe *pool = malloc(sizeof(fe) * (size_t)F->ord);
-  if (!pool) die("out of memory creating Srivastava support");
-  for (int i = 0; i < F->ord; ++i) pool[i] = F->exp[i];
-  for (int i = F->ord - 1; i > 0; --i) {
-    int j = (int)(rnd() % (uint64_t)(i + 1));
-    fe z = pool[i]; pool[i] = pool[j]; pool[j] = z;
-  }
-  fe *w = malloc(sizeof(fe) * (size_t)s);
-  if (!w) die("out of memory creating Srivastava poles");
-  memcpy(w, pool, sizeof(fe) * (size_t)s);
-  int maxn = F->ord - s;
-  if (n <= 0) n = maxn;
-  if (n < 2 || n > maxn)
-    die("Srivastava length n must be in 2..%d (nonzero support excluding s poles)", maxn);
-  int r = s * mult;
-  if (r >= n)
-    die("Srivastava requires s*multiplicity < n (got %d >= %d)", r, n);
-
-  AltCode *A = altc_alloc(F, n, r);
-  for (int i = 0; i < n; ++i) {
-    fe alpha = pool[s + i];
-    A->al[i] = alpha;
-    fe denom = 1;
-    for (int j = 0; j < s; ++j) {
-      fe d = (fe)(alpha ^ w[j]);
-      for (int ell = 0; ell < mult; ++ell)
-        denom = gmul(F, denom, d);
-    }
-    fe z = original ? gpow(F, alpha, mu) : grand_nz(F);
-    A->y[i] = gdiv(F, z, denom);
-  }
-  free(pool);
-  free(w);
-  altc_build(A);
-  return A;
-}
-
 /* ================= Golay codes ================= */
 #define GOLAY_G 0xC75u /* x^11+x^10+x^6+x^5+x^4+x^2+1 divides x^23 + 1 */
 static uint32_t gol_rem(uint32_t v) {
@@ -9547,232 +8661,9 @@ static uint32_t *golay_table(void) {
   return tab;
 }
 
-/* ================= regular LDPC code (Gallager type, soft BP decoder) ======
- * The parity-check matrix is built from a seed with a private splitmix64
- * stream, so the same (n, dv, dc, seed) always gives the same code.  Encoding
- * is systematic on the free columns of the reduced H; decoding is
- * sum-product or normalized min-sum belief propagation on the Tanner graph
- * of the original sparse H.  A bit-flip channel is fed in as LLR = +-4,
- * erasures as LLR = 0.  There is no guaranteed t: "t" below is nominal. */
-#define LDPC_CLAMP 50.0
-typedef struct {
-  int n, m, dv, dc, k, rank;
-  uint32_t seed;
-  uint8_t *H;     /* m x n; reduced row-echelon form (used for encoding) */
-  int *edge_var;  /* m*dc: variable of edge (check c, slot j) = c*dc+j   */
-  int *var_edges; /* n*dv: edge ids of each variable                     */
-  int *pivot_col, *free_col;
-  uint8_t *is_pivot;
-  double *llr, *q, *rmsg, *tv, *pre, *suf; /* decoder scratch */
-} LdpcCode;
-static int g_ldpc_iters = 50, g_ldpc_minsum = 0;
-static double g_ldpc_norm = 0.8;
-
-static uint64_t ldpc_next(uint64_t *st) {
-  uint64_t z = (*st += 0x9E3779B97F4A7C15ULL);
-  z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
-  z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
-  return z ^ (z >> 31);
-}
-static void ldpc_free(LdpcCode *g) {
-  if (!g) return;
-  free(g->H); free(g->edge_var); free(g->var_edges); free(g->pivot_col);
-  free(g->free_col); free(g->is_pivot); free(g->llr); free(g->q);
-  free(g->rmsg); free(g->tv); free(g->pre); free(g->suf);
-  free(g);
-}
-/* true if two columns of the sparse H coincide (a weight-2 codeword) */
-static int ldpc_has_equal_columns(const LdpcCode *g) {
-  int n = g->n, dv = g->dv;
-  size_t sz = 1;
-  while (sz < (size_t)2 * (size_t)n) sz <<= 1;
-  int *slot = malloc(sz * sizeof(int)), *key = malloc((size_t)n * (size_t)dv * sizeof(int));
-  if (!slot || !key) die("out of memory (ldpc)");
-  for (size_t i = 0; i < sz; ++i) slot[i] = -1;
-  int dup = 0;
-  for (int v = 0; v < n && !dup; ++v) {
-    int *kv = key + (size_t)v * (size_t)dv;
-    for (int j = 0; j < dv; ++j) kv[j] = g->var_edges[v * dv + j] / g->dc;
-    for (int a = 1; a < dv; ++a) {
-      int x = kv[a], b = a - 1;
-      while (b >= 0 && kv[b] > x) { kv[b + 1] = kv[b]; --b; }
-      kv[b + 1] = x;
-    }
-    uint64_t h = 1469598103934665603ULL;
-    for (int j = 0; j < dv; ++j) h = (h ^ (uint64_t)kv[j]) * 1099511628211ULL;
-    size_t pos = (size_t)(h ^ (h >> 29)) & (sz - 1);
-    while (slot[pos] >= 0) {
-      const int *ku = key + (size_t)slot[pos] * (size_t)dv;
-      int same = 1;
-      for (int j = 0; j < dv; ++j) if (ku[j] != kv[j]) { same = 0; break; }
-      if (same) { dup = 1; break; }
-      pos = (pos + 1) & (sz - 1);
-    }
-    if (!dup) slot[pos] = v;
-  }
-  free(slot); free(key);
-  return dup;
-}
-static LdpcCode *ldpc_new(int n, int dv, int dc, uint32_t seed) {
-  if (n <= 0 || dv < 1 || dc < 2 || dv >= n || dc > n || ((long long)n * dv) % dc)
-    die("invalid regular LDPC parameters (need dc>=2, dv<n, dc<=n, dc | n*dv)");
-  LdpcCode *g = calloc(1, sizeof *g);
-  if (!g) die("out of memory (ldpc)");
-  g->n = n; g->dv = dv; g->dc = dc; g->m = (int)((long long)n * dv / dc); g->seed = seed;
-  if ((double)g->m * (double)n > 4e9) die("LDPC matrix too large (m*n > 4e9)");
-  size_t E = (size_t)g->m * (size_t)dc;
-  g->H = calloc((size_t)g->m * (size_t)n, 1);
-  g->edge_var = malloc(E * sizeof(int));
-  g->var_edges = malloc((size_t)n * (size_t)dv * sizeof(int));
-  g->pivot_col = malloc((size_t)g->m * sizeof(int));
-  g->free_col = malloc((size_t)n * sizeof(int));
-  g->is_pivot = calloc((size_t)n, 1);
-  g->llr = malloc((size_t)n * sizeof(double));
-  g->q = malloc(E * sizeof(double));
-  g->rmsg = malloc(E * sizeof(double));
-  g->tv = malloc(((size_t)dc + 1) * sizeof(double));
-  g->pre = malloc(((size_t)dc + 1) * sizeof(double));
-  g->suf = malloc(((size_t)dc + 1) * sizeof(double));
-  int *perm = malloc((size_t)n * sizeof(int)), *vcount = calloc((size_t)n, sizeof(int));
-  if (!g->H || !g->edge_var || !g->var_edges || !g->pivot_col || !g->free_col ||
-      !g->is_pivot || !g->llr || !g->q || !g->rmsg || !g->tv || !g->pre ||
-      !g->suf || !perm || !vcount)
-    die("out of memory (ldpc)");
-  uint64_t st = (uint64_t)seed * 0x2545F4914F6CDD1DULL + 12345;
-  /* Regenerate (continuing the same seeded stream, so it stays reproducible)
-     while two columns of H coincide: that is a weight-2 codeword, and not
-     even a single bit error could then be corrected reliably. */
-  for (int attempt = 0;; ++attempt) {
-    memset(g->H, 0, (size_t)g->m * (size_t)n);
-    memset(vcount, 0, (size_t)n * sizeof(int));
-    for (int b = 0; b < dv; ++b) {
-      for (int i = 0; i < n; ++i) perm[i] = i;
-      for (int i = n - 1; i > 0; --i) {
-        int j = (int)(ldpc_next(&st) % (uint64_t)(i + 1));
-        int tmp = perm[i]; perm[i] = perm[j]; perm[j] = tmp;
-      }
-      for (int r = 0; r < n / dc; ++r) {
-        int c = b * (n / dc) + r;
-        for (int j = 0; j < dc; ++j) {
-          int v = perm[r * dc + j], e = c * dc + j;
-          g->H[(size_t)c * n + v] = 1;
-          g->edge_var[e] = v;
-          g->var_edges[v * dv + vcount[v]++] = e;
-        }
-      }
-    }
-    if (attempt >= 200 || !ldpc_has_equal_columns(g)) break;
-  }
-  free(perm); free(vcount);
-  /* Gauss-Jordan on H (in place): pivot columns become an identity. */
-  int row = 0;
-  for (int col = 0; col < n && row < g->m; ++col) {
-    int p = row;
-    while (p < g->m && !g->H[(size_t)p * n + col]) ++p;
-    if (p == g->m) continue;
-    if (p != row)
-      for (int j = 0; j < n; ++j) {
-        uint8_t t = g->H[(size_t)row * n + j];
-        g->H[(size_t)row * n + j] = g->H[(size_t)p * n + j];
-        g->H[(size_t)p * n + j] = t;
-      }
-    for (int r = 0; r < g->m; ++r)
-      if (r != row && g->H[(size_t)r * n + col])
-        for (int j = col; j < n; ++j) g->H[(size_t)r * n + j] ^= g->H[(size_t)row * n + j];
-    g->pivot_col[row] = col; g->is_pivot[col] = 1; ++row;
-  }
-  g->rank = row; g->k = n - row;
-  int z = 0;
-  for (int c = 0; c < n; ++c) if (!g->is_pivot[c]) g->free_col[z++] = c;
-  return g;
-}
-static void ldpc_encode(const LdpcCode *g, const uint8_t *msg, uint8_t *word) {
-  memset(word, 0, (size_t)g->n);
-  for (int i = 0; i < g->k; ++i) word[g->free_col[i]] = msg[i] & 1;
-  for (int r = 0; r < g->rank; ++r) {
-    const uint8_t *h = g->H + (size_t)r * g->n;
-    uint8_t x = 0;
-    for (int i = 0; i < g->k; ++i) x ^= (uint8_t)(h[g->free_col[i]] & word[g->free_col[i]]);
-    word[g->pivot_col[r]] = x;
-  }
-}
-static int ldpc_syndrome_ok(const LdpcCode *g, const uint8_t *w) {
-  for (int c = 0; c < g->m; ++c) {
-    uint8_t x = 0;
-    for (int j = 0; j < g->dc; ++j) x ^= w[g->edge_var[c * g->dc + j]];
-    if (x) return 0;
-  }
-  return 1;
-}
-/* g->llr holds the channel LLRs; hard decisions go to out[0..n).  Returns 1
- * if a zero syndrome was reached within the iteration limit. */
-static int ldpc_decode_llr(LdpcCode *g, uint8_t *out, int *used) {
-  int E = g->m * g->dc;
-  double *q = g->q, *rmsg = g->rmsg, *llr = g->llr;
-  for (int e = 0; e < E; ++e) { q[e] = llr[g->edge_var[e]]; rmsg[e] = 0.0; }
-  for (int it = 1; it <= g_ldpc_iters; ++it) {
-    for (int c = 0; c < g->m; ++c) {
-      int base = c * g->dc, dc = g->dc;
-      if (!g_ldpc_minsum) {
-        g->pre[0] = 1.0; g->suf[dc] = 1.0;
-        for (int l = 0; l < dc; ++l) {
-          g->tv[l] = tanh(q[base + l] * 0.5);
-          g->pre[l + 1] = g->pre[l] * g->tv[l];
-        }
-        for (int l = dc - 1; l >= 0; --l) g->suf[l] = g->suf[l + 1] * g->tv[l];
-        for (int j = 0; j < dc; ++j) {
-          double prod = g->pre[j] * g->suf[j + 1];
-          if (prod > 0.999999999999) prod = 0.999999999999;
-          if (prod < -0.999999999999) prod = -0.999999999999;
-          rmsg[base + j] = 2.0 * atanh(prod);
-        }
-      } else {
-        int s = 1, a1 = -1;
-        double m1 = 1e100, m2 = 1e100;
-        for (int l = 0; l < dc; ++l) {
-          double a = fabs(q[base + l]);
-          if (q[base + l] < 0) s = -s;
-          if (a < m1) { m2 = m1; m1 = a; a1 = l; } else if (a < m2) m2 = a;
-        }
-        for (int j = 0; j < dc; ++j) {
-          int sj = q[base + j] < 0 ? -s : s;
-          rmsg[base + j] = sj * g_ldpc_norm * (j == a1 ? m2 : m1);
-        }
-      }
-    }
-    for (int v = 0; v < g->n; ++v) {
-      double sum = llr[v];
-      for (int j = 0; j < g->dv; ++j) sum += rmsg[g->var_edges[v * g->dv + j]];
-      if (sum > LDPC_CLAMP) sum = LDPC_CLAMP;
-      if (sum < -LDPC_CLAMP) sum = -LDPC_CLAMP;
-      out[v] = (uint8_t)(sum < 0);
-      for (int j = 0; j < g->dv; ++j) {
-        int e = g->var_edges[v * g->dv + j];
-        double x = sum - rmsg[e];
-        if (x > LDPC_CLAMP) x = LDPC_CLAMP;
-        if (x < -LDPC_CLAMP) x = -LDPC_CLAMP;
-        q[e] = x;
-      }
-    }
-    if (ldpc_syndrome_ok(g, out)) { if (used) *used = it; return 1; }
-  }
-  if (used) *used = g_ldpc_iters;
-  return 0;
-}
-
 /* ================= unified binary code object ================= */
-static int g_fht =
-    0; /* -fht: RM(1,m) is decoded by the Walsh-Hadamard transform */
-static int g_alt_eea = 0; /* -eea: generic alternant EEA instead of BM */
-typedef enum {
-  BC_ALT = 0,
-  BC_GOPPA = 1,
-  BC_GOLAY = 2,
-  BC_RM = 3,
-  BC_HAD = 4,
-  BC_LDPC = 5,
-  BC_DUP = 6
-} BcKind;
+static int g_fht = 0; /* -fht: RM(1,m) is decoded by the Walsh-Hadamard transform */
+typedef enum { BC_ALT = 0, BC_GOPPA = 1, BC_GOLAY = 2, BC_RM = 3, BC_HAD = 4 } BcKind;
 typedef struct {
   char name[128];
   BcKind kind;
@@ -9781,41 +8672,9 @@ typedef struct {
   AltCode *alt;
   uint32_t *gtab;
   int rm_r, rm_m;
-  int dup_count; /* number of identical RM(1,7) copies */
-  unsigned *mon; /* RM: monomial x_S (bit mask S), degree <= r */
-  uint8_t *gsys; /* RM: systematic generator, k rows of n bytes */
-  LdpcCode *ldpc; /* LDPC: Tanner graph, reduced H, decoder scratch */
+  unsigned *mon;   /* RM: monomial x_S (bit mask S), degree <= r */
+  uint8_t *gsys;   /* RM: systematic generator, k rows of n bytes */
 } BinCode;
-
-/* Release a binary-code object and all storage it owns.  For alternant/Goppa
-   objects B->info aliases A->info, so that array is freed exactly once. */
-static void bc_free(BinCode *B) {
-  if (!B) return;
-  if (B->alt) {
-    AltCode *A = B->alt;
-    if (A->F) {
-      free(A->F->exp);
-      free(A->F->log);
-      free(A->F);
-    }
-    free(A->al);
-    free(A->y);
-    free(A->invG2);
-    free(A->rb);
-    free(A->val);
-    free(A->pos);
-    free(A->info);
-    free(A->gen);
-    free(A);
-  } else {
-    free(B->info);
-  }
-  free(B->gtab);
-  free(B->mon);
-  free(B->gsys);
-  ldpc_free(B->ldpc);
-  free(B);
-}
 
 static BinCode *bc_from_alt(AltCode *A, const char *name, int t) {
   BinCode *B = calloc(1, sizeof *B);
@@ -9827,25 +8686,6 @@ static BinCode *bc_from_alt(AltCode *A, const char *name, int t) {
   B->dmin = 2 * t + 1;
   B->info = A->info;
   B->alt = A;
-  return B;
-}
-static BinCode *bc_ldpc(int n, int dv, int dc, int t, uint32_t seed) {
-  LdpcCode *g = ldpc_new(n, dv, dc, seed);
-  if (g->k <= 0) die("LDPC code has no information bits");
-  BinCode *B = calloc(1, sizeof *B);
-  if (!B) die("out of memory");
-  snprintf(B->name, sizeof B->name,
-           "LDPC[%d,%d] regular dv=%d dc=%d seed=%u (nominal t, no guaranteed d)",
-           g->n, g->k, dv, dc, (unsigned)seed);
-  B->kind = BC_LDPC;
-  B->n = g->n;
-  B->k = g->k;
-  B->t = t;
-  B->dmin = 1;
-  B->info = malloc((size_t)g->k * sizeof(int));
-  if (!B->info) die("out of memory");
-  memcpy(B->info, g->free_col, (size_t)g->k * sizeof(int));
-  B->ldpc = g;
   return B;
 }
 static BinCode *bc_golay(int ext) {
@@ -9917,29 +8757,6 @@ static BinCode *bc_rm(int r, int m) {
   if (rank != k)
     die("Reed-Muller generator has rank %d != %d", rank, k);
   B->gsys = G;
-  return B;
-}
-/* Duplicate one RM(1,7) codeword several times (HQC-style dRM). */
-static BinCode *bc_drm(int copies) {
-  if (copies < 2 || copies > 16)
-    die("dRM repetition count must be between 2 and 16");
-  BinCode *B = bc_rm(1, 7);
-  const int base_n = B->n;
-  uint8_t *G = malloc((size_t)B->k * (size_t)base_n * (size_t)copies);
-  if (!G) die("out of memory");
-  for (int u = 0; u < B->k; ++u)
-    for (int c = 0; c < copies; ++c)
-      memcpy(G + (size_t)u * (base_n * copies) + (size_t)c * base_n,
-             B->gsys + (size_t)u * base_n, (size_t)base_n);
-  free(B->gsys);
-  B->gsys = G;
-  B->kind = BC_DUP;
-  B->dup_count = copies;
-  B->n = base_n * copies;
-  B->dmin *= copies;
-  B->t = (B->dmin - 1) / 2;
-  snprintf(B->name, sizeof B->name, "dRM(1,7)x%d[%d,%d,%d]",
-           copies, B->n, B->k, B->dmin);
   return B;
 }
 /* Reed majority-logic decoding: for d = r..0 every coefficient a_S, |S| = d,
@@ -10032,37 +8849,6 @@ static int fht_decode(const BinCode *B, const uint8_t *rcv, uint8_t *out,
   free(F);
   return ties > 1 ? -1 : cnt;
 }
-/* Soft-combine repeated copies, then ML-decode RM(1,7) with a 128-point
- * Walsh-Hadamard transform. */
-static int drm_fht_decode(const BinCode *B, const uint8_t *rcv,
-                          uint8_t *out) {
-  const int base_n = 128;
-  int *F = malloc(sizeof(int) * base_n);
-  if (!F) return -1;
-  for (int x = 0; x < base_n; ++x) {
-    int sum = 0;
-    for (int c = 0; c < B->dup_count; ++c)
-      sum += (rcv[(size_t)c * base_n + x] & 1) ? -1 : 1;
-    F[x] = sum;
-  }
-  fwht(F, base_n);
-  int best = -1, bv = -1, ties = 0;
-  for (int a = 0; a < base_n; ++a) {
-    int v = abs(F[a]);
-    if (v > bv) { bv = v; best = a; ties = 1; }
-    else if (v == bv) ++ties;
-  }
-  int a0 = F[best] < 0;
-  int dist = 0;
-  for (int c = 0; c < B->dup_count; ++c)
-    for (int x = 0; x < base_n; ++x) {
-      uint8_t bit = (uint8_t)((__builtin_popcount((unsigned)(best & x)) & 1) ^ a0);
-      out[(size_t)c * base_n + x] = bit;
-      dist += bit != (rcv[(size_t)c * base_n + x] & 1);
-    }
-  free(F);
-  return ties > 1 ? -1 : dist;
-}
 static BinCode *bc_had(int m) {
   if (m < 2 || m > MAXM)
     die("Hadamard code needs 2 <= m <= %d", MAXM);
@@ -10080,9 +8866,7 @@ static BinCode *bc_had(int m) {
   return B;
 }
 static void bc_encode(const BinCode *B, const uint8_t *msg, uint8_t *cw) {
-  if (B->kind == BC_LDPC) {
-    ldpc_encode(B->ldpc, msg, cw);
-  } else if (B->kind == BC_GOLAY) {
+  if (B->kind == BC_GOLAY) {
     uint32_t m = 0;
     for (int j = 0; j < 12; ++j)
       m |= (uint32_t)(msg[j] & 1) << j;
@@ -10098,7 +8882,7 @@ static void bc_encode(const BinCode *B, const uint8_t *msg, uint8_t *cw) {
       a |= (unsigned)(msg[j] & 1) << j;
     for (int x = 0; x < B->n; ++x)
       cw[x] = (uint8_t)(__builtin_popcount(a & (unsigned)x) & 1);
-  } else if (B->kind == BC_RM || B->kind == BC_DUP) {
+  } else if (B->kind == BC_RM) {
     memset(cw, 0, (size_t)B->n);
     for (int u = 0; u < B->k; ++u)
       if (msg[u])
@@ -10111,15 +8895,6 @@ static void bc_encode(const BinCode *B, const uint8_t *msg, uint8_t *cw) {
  * erasures are supported by BCH/alternant codes only. */
 static int bc_decode(const BinCode *B, const uint8_t *rcv, const uint8_t *era,
                      uint8_t *out) {
-  if (B->kind == BC_LDPC) {
-    LdpcCode *g = B->ldpc;
-    for (int i = 0; i < g->n; ++i)
-      g->llr[i] = (era && era[i]) ? 0.0 : ((rcv[i] & 1) ? -4.0 : 4.0);
-    if (!ldpc_decode_llr(g, out, NULL)) return -1;
-    int cnt = 0;
-    for (int i = 0; i < g->n; ++i) cnt += (out[i] != (rcv[i] & 1));
-    return cnt;
-  }
   if (B->kind == BC_GOLAY) {
     uint32_t v = 0;
     for (int i = 0; i < 23; ++i)
@@ -10139,21 +8914,15 @@ static int bc_decode(const BinCode *B, const uint8_t *rcv, const uint8_t *era,
   }
   if (B->kind == BC_HAD)
     return fht_decode(B, rcv, out, 0);
-  if (B->kind == BC_DUP)
-    return drm_fht_decode(B, rcv, out);
   if (B->kind == BC_RM)
     return (g_fht && B->rm_r == 1) ? fht_decode(B, rcv, out, 1)
                                    : rm_decode(B, rcv, out);
   if (B->kind == BC_GOPPA)
     return altc_decode_goppa(B->alt, rcv, out);
-  if (g_alt_eea) {
-    if (era) return -1;
-    return altc_decode_eea(B->alt, rcv, out);
-  }
   return altc_decode_bm(B->alt, rcv, era, out);
 }
 
-/* parse BCH/Goppa/Alternant and Srivastava-family specifications */
+/* parse "bch:m:t[:n[:b]]", "golay", "golay24", "goppa:m:t[:n]", "alt:m:n:t" */
 static BinCode *bc_parse(const char *spec, unsigned poly) {
   char buf[128], *tok[8];
   int nt = 0;
@@ -10172,14 +8941,8 @@ static BinCode *bc_parse(const char *spec, unsigned poly) {
     return bc_golay(1);
   if (!strcmp(tok[0], "had") && nt >= 2)
     return bc_had(v[1]);
-  if (!strcmp(tok[0], "ldpc") && nt >= 4)
-    return bc_ldpc(v[1], v[2], v[3], nt > 4 && v[4] > 0 ? v[4] : 2,
-                   nt > 5 ? (uint32_t)strtoul(tok[5], NULL, 10)
-                          : ((uint32_t)(rnd() >> 16) | 1u));
   if (!strcmp(tok[0], "rm") && nt >= 3)
     return bc_rm(v[1], v[2]);
-  if (!strcmp(tok[0], "drm") && nt >= 2)
-    return bc_drm(v[1]);
   if (!strcmp(tok[0], "bch") && nt >= 3) {
     int n = nt > 3 ? v[3] : 0, b = nt > 4 ? v[4] : 1;
     AltCode *A = make_bch(v[1], poly, v[2], n, b);
@@ -10199,265 +8962,10 @@ static BinCode *bc_parse(const char *spec, unsigned poly) {
              2 * v[3] + 1, v[1]);
     return bc_from_alt(A, name, v[3]);
   }
-  if (!strcmp(tok[0], "srivastava") && nt >= 3) {
-    int mm=v[1], ss=v[2], nn=nt>3?v[3]:0, mu=nt>4?v[4]:0;
-    AltCode *A=make_srivastava(mm,poly,ss,1,nn,mu,1);
-    int r=ss, terr=r/2;
-    snprintf(name,sizeof name,"Srivastava[%d,%d,>=%d] GF(2^%d) s=%d mu=%d",
-             A->n,A->k,r+1,mm,ss,mu);
-    BinCode *B=bc_from_alt(A,name,terr);
-    B->dmin=r+1;
-    return B;
-  }
-  if (!strcmp(tok[0], "gs") && nt >= 4) {
-    int mm=v[1], ss=v[2], mult=v[3], nn=nt>4?v[4]:0;
-    AltCode *A=make_srivastava(mm,poly,ss,mult,nn,0,0);
-    int r=ss*mult, terr=r/2;
-    snprintf(name,sizeof name,"GS[%d,%d,>=%d] GF(2^%d) s=%d t=%d",
-             A->n,A->k,r+1,mm,ss,mult);
-    BinCode *B=bc_from_alt(A,name,terr);
-    B->dmin=r+1;
-    return B;
-  }
   die("bad code spec '%s' (bch:m:t[:n[:b]] | golay | golay24 | goppa:m:t[:n] | "
-      "alt:m:n:t | srivastava:m:s[:n[:mu]] | gs:m:s:t[:n] | rm:r:m | drm:copies | had:m | "
-      "ldpc:n:dv:dc[:t[:seed]])",
+      "alt:m:n:t | rm:r:m | had:m)",
       spec);
   return NULL;
-}
-
-
-/* ================= same-rate benchmark =================
- * Compare binary code families supported by bc_parse().  Each candidate is
- * tested with the same PRNG initial state; timings are per block. */
-static int benchmark_rate(const char *specs, double target, double tol,
-                          int trials, int fixed_errors, double error_rate,
-                          uint64_t seed, unsigned poly) {
-  if (!specs || !*specs || !(target > 0.0 && target <= 1.0) ||
-      tol < 0.0 || trials < 1 ||
-      (error_rate >= 0.0 && error_rate > 1.0)) {
-    fprintf(stderr, "invalid --compare / --rate / --rate-tol / --error-rate / -n value\n");
-    return 2;
-  }
-  char *list = strdup(specs);
-  if (!list) die("out of memory");
-  uint64_t saved_rng = rng_s;
-  uint64_t base_rng = saved_rng ^ (seed * 0x9E3779B97F4A7C15ULL);
-  printf("# same-rate benchmark: target=%.6f tolerance=%.6f trials=%d\n",
-         target, tol, trials);
-  printf("# spec | code | n | k | rate | errors/block | enc_ms/block | dec_ms/block | failures | fail_rate\n");
-  int tested = 0;
-  char *p = list;
-  while (*p) {
-    char *comma = strchr(p, ',');
-    if (comma) *comma = '\0';
-    while (*p == ' ' || *p == '\t') ++p;
-    char *end = p + strlen(p);
-    while (end > p && (end[-1] == ' ' || end[-1] == '\t')) *--end = '\0';
-    if (*p) {
-      rng_s = base_rng;
-      BinCode *B = bc_parse(p, poly);
-      double rate = (double)B->k / (double)B->n;
-      if (rate < target - tol || rate > target + tol) {
-        printf("# skip %s: rate %.6f outside [%.6f, %.6f]\n",
-               p, rate, target - tol, target + tol);
-      } else {
-        int errors = error_rate >= 0.0
-                         ? (int)floor(error_rate * B->n + 0.5)
-                         : (fixed_errors >= 0 ? fixed_errors : B->t);
-        if (errors < 0 || errors > B->n) {
-          fprintf(stderr, "invalid error count %d for %s (n=%d)\n",
-                  errors, p, B->n);
-          bc_free(B); free(list); rng_s = saved_rng; return 2;
-        }
-        uint8_t *msg = malloc((size_t)B->k);
-        uint8_t *cw = malloc((size_t)B->n);
-        uint8_t *rv = malloc((size_t)B->n);
-        uint8_t *dec = malloc((size_t)B->n);
-        int *perm = malloc(sizeof(int) * (size_t)B->n);
-        if (!msg || !cw || !rv || !dec || !perm)
-          die("out of memory in rate benchmark");
-        uint64_t trial_rng = rng_s;
-        double enc_total = 0.0, dec_total = 0.0;
-        int failures = 0;
-        for (int tr = 0; tr < trials; ++tr) {
-          for (int j = 0; j < B->k; ++j)
-            msg[j] = (uint8_t)(rnd() & 1u);
-          double t0 = now();
-          bc_encode(B, msg, cw);
-          enc_total += now() - t0;
-          memcpy(rv, cw, (size_t)B->n);
-          for (int j = 0; j < B->n; ++j) perm[j] = j;
-          for (int j = 0; j < errors; ++j) {
-            int q = j + (int)(rnd() % (uint64_t)(B->n - j));
-            int z = perm[j]; perm[j] = perm[q]; perm[q] = z;
-            rv[perm[j]] ^= 1;
-          }
-          t0 = now();
-          int rc = bc_decode(B, rv, NULL, dec);
-          dec_total += now() - t0;
-          if (rc < 0 || memcmp(dec, cw, (size_t)B->n) != 0)
-            ++failures;
-        }
-        rng_s = trial_rng;
-        printf("%s | %s | %d | %d | %.6f | %d | %.6f | %.6f | %d/%d | %.6f\n",
-               p, B->name, B->n, B->k, rate, errors,
-               1000.0 * enc_total / trials, 1000.0 * dec_total / trials,
-               failures, trials, (double)failures / trials);
-        ++tested;
-        free(msg); free(cw); free(rv); free(dec); free(perm);
-      }
-      bc_free(B);
-    }
-    if (!comma) break;
-    p = comma + 1;
-  }
-  free(list);
-  rng_s = saved_rng;
-  if (!tested)
-    fprintf(stderr, "no candidate matched the requested rate window\n");
-  return tested ? 0 : 1;
-}
-
-/* ================= automatic exact same-rate search =================
- * Enumerate bounded RM/dRM/BCH parameter sets, group by exact k/n using
- * cross multiplication, then benchmark every candidate at the selected rate.
- * If --errors is omitted, use the smallest guaranteed correction capability
- * among the selected candidates so every code receives the same error load. */
-typedef struct {
-  char spec[64];
-  int n, k, t, family; /* 0=dRM, 1=RM, 2=BCH */
-} AutoRateCand;
-
-static int auto_rate_equal(const AutoRateCand *a, const AutoRateCand *b) {
-  return (int64_t)a->k * b->n == (int64_t)b->k * a->n;
-}
-
-static int auto_add_candidate(AutoRateCand *v, int *nv, int cap,
-                              const char *spec, int family, unsigned poly) {
-  if (*nv >= cap) return -1;
-  BinCode *B = bc_parse(spec, poly);
-  AutoRateCand *c = &v[(*nv)++];
-  snprintf(c->spec, sizeof c->spec, "%s", spec);
-  c->n = B->n; c->k = B->k; c->t = B->t; c->family = family;
-  bc_free(B);
-  return 0;
-}
-
-static int auto_same_rate(const char *families, double target, double tol,
-                          int trials, int fixed_errors, double error_rate,
-                          uint64_t seed, unsigned poly) {
-  enum { AUTO_CAP = 512 };
-  AutoRateCand cand[AUTO_CAP];
-  int nc = 0, want[3] = {0, 0, 0};
-  char fbuf[128];
-  if (!families || !*families || strlen(families) >= sizeof fbuf) {
-    fprintf(stderr, "--auto-same-rate needs a family list: drm,rm,bch\n");
-    return 2;
-  }
-  snprintf(fbuf, sizeof fbuf, "%s", families);
-  for (char *q = strtok(fbuf, ","); q; q = strtok(NULL, ",")) {
-    while (*q == ' ' || *q == '\t') ++q;
-    char *e = q + strlen(q);
-    while (e > q && (e[-1] == ' ' || e[-1] == '\t')) *--e = '\0';
-    if (!strcmp(q, "drm")) want[0] = 1;
-    else if (!strcmp(q, "rm")) want[1] = 1;
-    else if (!strcmp(q, "bch")) want[2] = 1;
-    else {
-      fprintf(stderr, "unsupported auto-search family '%s' (use drm,rm,bch)\n", q);
-      return 2;
-    }
-  }
-  if (want[0] + want[1] + want[2] < 2) {
-    fprintf(stderr, "--auto-same-rate needs at least two distinct families\n");
-    return 2;
-  }
-  int requested_families = want[0] + want[1] + want[2];
-  uint64_t saved_rng = rng_s;
-  uint64_t base_rng = saved_rng ^ (seed * 0x9E3779B97F4A7C15ULL);
-  char spec[64];
-  if (want[0]) for (int c = 2; c <= 16; ++c) {
-    snprintf(spec, sizeof spec, "drm:%d", c);
-    rng_s = base_rng;
-    if (auto_add_candidate(cand, &nc, AUTO_CAP, spec, 0, poly)) goto oom;
-  }
-  if (want[1]) for (int m = 2; m <= MAXM; ++m)
-    for (int r = 0; r < m; ++r) {
-      snprintf(spec, sizeof spec, "rm:%d:%d", r, m);
-      rng_s = base_rng;
-      if (auto_add_candidate(cand, &nc, AUTO_CAP, spec, 1, poly)) goto oom;
-    }
-  if (want[2]) for (int m = 3; m <= MAXM; ++m) {
-    int n = (1 << m) - 1;
-    int tmax = (n - 1) / 2;
-    if (tmax > 32) tmax = 32; /* bounded search; keeps enumeration practical */
-    for (int t = 1; t <= tmax; ++t) {
-      snprintf(spec, sizeof spec, "bch:%d:%d", m, t);
-      rng_s = base_rng;
-      if (auto_add_candidate(cand, &nc, AUTO_CAP, spec, 2, poly)) goto oom;
-    }
-  }
-  rng_s = saved_rng;
-  if (nc == 0) {
-    fprintf(stderr, "auto-search generated no candidates\n");
-    return 1;
-  }
-
-  int best = -1, best_coverage = 0;
-  double best_delta = 1e300, best_rate = 0.0;
-  for (int i = 0; i < nc; ++i) {
-    int seen[3] = {0, 0, 0};
-    for (int j = 0; j < nc; ++j)
-      if (auto_rate_equal(&cand[i], &cand[j])) seen[cand[j].family] = 1;
-    int coverage = seen[0] + seen[1] + seen[2];
-    if (coverage < 2) continue;
-    double rate = (double)cand[i].k / cand[i].n;
-    double delta = target > 0.0 ? fabs(rate - target) : 0.0;
-    if (target > 0.0 && delta > tol) continue;
-    if (coverage > best_coverage ||
-        (coverage == best_coverage && target > 0.0 && delta < best_delta) ||
-        (coverage == best_coverage && (target <= 0.0 || delta == best_delta) && rate > best_rate)) {
-      best = i; best_coverage = coverage; best_delta = delta; best_rate = rate;
-    }
-  }
-  if (best < 0) {
-    fprintf(stderr, "no exact common rate found for requested families\n");
-    return 1;
-  }
-
-  int min_t = INT32_MAX, selected = 0;
-  size_t listcap = 1, used = 0;
-  for (int i = 0; i < nc; ++i) if (auto_rate_equal(&cand[best], &cand[i])) {
-    listcap += strlen(cand[i].spec) + 1;
-    if (cand[i].t < min_t) min_t = cand[i].t;
-    ++selected;
-  }
-  char *list = malloc(listcap);
-  if (!list) goto oom;
-  list[0] = '\0';
-  for (int i = 0; i < nc; ++i) if (auto_rate_equal(&cand[best], &cand[i])) {
-    if (used) list[used++] = ',';
-    size_t z = strlen(cand[i].spec);
-    memcpy(list + used, cand[i].spec, z); used += z; list[used] = '\0';
-  }
-  int errors = fixed_errors >= 0 ? fixed_errors : min_t;
-  printf("# auto same-rate search: families=%s candidates=%d selected=%d\n",
-         families, nc, selected);
-  printf("# exact common rate = %d/%d = %.9f; family coverage=%d/%d\n",
-         cand[best].k, cand[best].n, best_rate, best_coverage, requested_families);
-  if (error_rate >= 0.0)
-    printf("# common error rate = %.6f (rounded to nearest integer per block)\n", error_rate);
-  else
-    printf("# common error load = %d bit(s) per block%s\n", errors,
-           fixed_errors >= 0 ? " (user-specified)" : " (minimum guaranteed capability)");
-  int rc = benchmark_rate(list, best_rate, 0.0, trials, errors, error_rate, seed, poly);
-  free(list);
-  return rc;
-
-oom:
-  rng_s = saved_rng;
-  fprintf(stderr, "out of memory or too many auto-search candidates\n");
-  return 2;
 }
 
 /* ================= GRS ================= */
@@ -10535,8 +9043,7 @@ static int grs_decode(GRS *G, const fe *rcv, const uint8_t *era, fe *out) {
 static void grs_message(const GRS *G, const fe *cw, fe *msg) {
   const GF *F = G->F;
   int k = G->k;
-  fe *M = calloc((size_t)k + 1, sizeof(fe)),
-     *Q = calloc((size_t)k + 1, sizeof(fe));
+  fe *M = calloc((size_t)k + 1, sizeof(fe)), *Q = calloc((size_t)k + 1, sizeof(fe));
   M[0] = 1;
   for (int i = 0; i < k; ++i) { /* M <- M * (x + al_i) */
     for (int j = i + 1; j >= 1; --j)
@@ -10582,10 +9089,8 @@ static Gab *gab_new(GF *F, int n, int k) {
   for (int j = 0; j < n; ++j)
     G->g[j] = F->exp[j]; /* 1, a, a^2, ...: independent over GF(2) */
   int N = n - 1;
-  fe *A = malloc(sizeof(fe) * (size_t)N * (size_t)N),
-     *b = malloc(sizeof(fe) * (size_t)N);
-  for (int i = 0; i < N;
-       ++i) { /* sum_j h_j g_j^[i] = 0, i = 0..n-2, h_{n-1}=1 */
+  fe *A = malloc(sizeof(fe) * (size_t)N * (size_t)N), *b = malloc(sizeof(fe) * (size_t)N);
+  for (int i = 0; i < N; ++i) { /* sum_j h_j g_j^[i] = 0, i = 0..n-2, h_{n-1}=1 */
     for (int j = 0; j < N; ++j)
       A[i * N + j] = gfrob(F, G->g[j], i);
     b[i] = gfrob(F, G->g[n - 1], i);
@@ -10660,8 +9165,7 @@ static int gab_decode(const Gab *G, const fe *y, fe *out) {
   int tau, found = 0;
   fe lam[8];
   for (tau = r / 2; tau >= 1; --tau) {
-    /* sum_{l=0}^{tau} Lambda_l s_{i-l}^[l] = 0, i = tau..2tau-1, Lambda_tau=1
-     */
+    /* sum_{l=0}^{tau} Lambda_l s_{i-l}^[l] = 0, i = tau..2tau-1, Lambda_tau=1 */
     for (int row = 0; row < tau; ++row) {
       for (int l = 0; l < tau; ++l)
         A[row * tau + l] = gfrob(F, s[row + tau - l], l);
@@ -10799,57 +9303,35 @@ static void sort_ints(int *a, int n) {
   }
 }
 
-/* File-based binary message path. Input bits are packed MSB-first for binary
- * files. */
-static uint8_t *read_message_bits(const char *path, const char *fmt,
-                                  size_t *nbits) {
+/* File-based binary message path. Input bits are packed MSB-first for binary files. */
+static uint8_t *read_message_bits(const char *path, const char *fmt, size_t *nbits) {
   FILE *fp = fopen(path, "rb");
-  if (!fp)
-    die("cannot open input file '%s': %s", path, strerror(errno));
+  if (!fp) die("cannot open input file '%s': %s", path, strerror(errno));
   size_t cap = 4096, n = 0;
   uint8_t *bits = malloc(cap);
-  if (!bits)
-    die("out of memory reading input");
+  if (!bits) die("out of memory reading input");
   int c;
   if (!strcmp(fmt, "binary")) {
     while ((c = fgetc(fp)) != EOF) {
-      if (n + 8 > cap) {
-        cap *= 2;
-        bits = realloc(bits, cap);
-        if (!bits)
-          die("out of memory");
-      }
-      for (int b = 7; b >= 0; --b)
-        bits[n++] = (uint8_t)((c >> b) & 1);
+      if (n + 8 > cap) { cap *= 2; bits = realloc(bits, cap); if (!bits) die("out of memory"); }
+      for (int b = 7; b >= 0; --b) bits[n++] = (uint8_t)((c >> b) & 1);
     }
   } else if (!strcmp(fmt, "text")) {
     while ((c = fgetc(fp)) != EOF) {
       if (c == '0' || c == '1') {
-        if (n == cap) {
-          cap *= 2;
-          bits = realloc(bits, cap);
-          if (!bits)
-            die("out of memory");
-        }
+        if (n == cap) { cap *= 2; bits = realloc(bits, cap); if (!bits) die("out of memory"); }
         bits[n++] = (uint8_t)(c - '0');
       } else if (isspace((unsigned char)c)) {
         continue;
       } else {
-        fclose(fp);
-        free(bits);
+        fclose(fp); free(bits);
         die("text input must contain only 0/1 and whitespace");
       }
     }
   } else {
-    fclose(fp);
-    free(bits);
-    die("--input-format must be binary or text");
+    fclose(fp); free(bits); die("--input-format must be binary or text");
   }
-  if (ferror(fp)) {
-    fclose(fp);
-    free(bits);
-    die("error reading input file '%s'", path);
-  }
+  if (ferror(fp)) { fclose(fp); free(bits); die("error reading input file '%s'", path); }
   fclose(fp);
   *nbits = n;
   return bits;
@@ -10858,42 +9340,30 @@ static uint8_t *read_message_bits(const char *path, const char *fmt,
 static void write_message_bits(const char *path, const char *fmt,
                                const uint8_t *bits, size_t nbits) {
   FILE *fp = path ? fopen(path, "wb") : stdout;
-  if (!fp)
-    die("cannot open output file '%s': %s", path, strerror(errno));
+  if (!fp) die("cannot open output file '%s': %s", path, strerror(errno));
   if (!strcmp(fmt, "text")) {
-    for (size_t i = 0; i < nbits; ++i)
-      fputc(bits[i] ? '1' : '0', fp);
-    if (path)
-      fputc('\n', fp);
+    for (size_t i = 0; i < nbits; ++i) fputc(bits[i] ? '1' : '0', fp);
+    if (path) fputc('\n', fp);
   } else if (!strcmp(fmt, "binary")) {
     for (size_t i = 0; i < nbits; i += 8) {
       unsigned v = 0;
       for (int b = 0; b < 8; ++b)
-        if (i + (size_t)b < nbits && bits[i + (size_t)b])
-          v |= 1u << (7 - b);
+        if (i + (size_t)b < nbits && bits[i + (size_t)b]) v |= 1u << (7 - b);
       fputc((int)v, fp);
     }
   } else {
-    if (path)
-      fclose(fp);
+    if (path) fclose(fp);
     die("--output-format must be binary, text, or screen");
   }
-  if (ferror(fp)) {
-    if (path)
-      fclose(fp);
-    die("error writing output");
-  }
-  if (path)
-    fclose(fp);
+  if (ferror(fp)) { if (path) fclose(fp); die("error writing output"); }
+  if (path) fclose(fp);
 }
 
 static void run_bincode_file(const BinCode *B, const char *inpath,
                              const char *outpath, const char *informat,
                              const char *outformat, int nerr, int verbose) {
-  if (nerr < 0)
-    nerr = 0;
-  if (nerr > B->n)
-    die("--errors must not exceed code length n=%d", B->n);
+  if (nerr < 0) nerr = 0;
+  if (nerr > B->n) die("--errors must not exceed code length n=%d", B->n);
   size_t nbits = 0;
   uint8_t *src = read_message_bits(inpath, informat, &nbits);
   size_t blocks = nbits ? (nbits + (size_t)B->k - 1) / (size_t)B->k : 0;
@@ -10901,8 +9371,7 @@ static void run_bincode_file(const BinCode *B, const char *inpath,
   uint8_t *msg = calloc((size_t)B->k, 1), *cw = malloc((size_t)B->n),
           *rv = malloc((size_t)B->n), *out = malloc((size_t)B->n);
   int *ep = malloc(sizeof(int) * (size_t)(nerr + 1));
-  if (!decoded || !msg || !cw || !rv || !out || !ep)
-    die("out of memory in file mode");
+  if (!decoded || !msg || !cw || !rv || !out || !ep) die("out of memory in file mode");
   int good = 0, detected = 0, wrong = 0;
   double enc_time = 0.0, dec_time = 0.0;
   for (size_t block = 0; block < blocks; ++block) {
@@ -10915,62 +9384,43 @@ static void run_bincode_file(const BinCode *B, const char *inpath,
     enc_time += now() - t0;
     memcpy(rv, cw, (size_t)B->n);
     pick(B->n, nerr, ep, NULL);
-    for (int e = 0; e < nerr; ++e)
-      rv[ep[e]] ^= 1;
+    for (int e = 0; e < nerr; ++e) rv[ep[e]] ^= 1;
     t0 = now();
     int res = bc_decode(B, rv, NULL, out);
     dec_time += now() - t0;
     int cls = res < 0 ? 1 : (memcmp(out, cw, (size_t)B->n) ? 2 : 0);
     if (cls == 0) {
       for (int j = 0; j < B->k; ++j)
-        if (out[B->info[j]] != msg[j]) {
-          cls = 2;
-          break;
-        }
+        if (out[B->info[j]] != msg[j]) { cls = 2; break; }
     }
-    if (cls == 0)
-      ++good;
-    else if (cls == 1)
-      ++detected;
-    else
-      ++wrong;
+    if (cls == 0) ++good; else if (cls == 1) ++detected; else ++wrong;
     for (size_t j = 0; j < take; ++j)
       decoded[off + j] = out[B->info[j]];
     if (verbose)
-      fprintf(stderr, "# block %zu/%zu: %d errors -> %s\n", block + 1, blocks,
-              nerr, cls_name(cls));
+      fprintf(stderr, "# block %zu/%zu: %d errors -> %s\n", block + 1,
+              blocks, nerr, cls_name(cls));
   }
   if (!strcmp(outformat, "screen")) {
-    for (size_t i = 0; i < nbits; ++i)
-      putchar(decoded[i] ? '1' : '0');
+    for (size_t i = 0; i < nbits; ++i) putchar(decoded[i] ? '1' : '0');
     putchar('\n');
   } else {
     write_message_bits(outpath, outformat, decoded, nbits);
   }
   fprintf(stderr,
-          "# file mode: input=%s format=%s bits=%zu blocks=%zu code=%s "
-          "[n=%d,k=%d] errors/block=%d\n"
+          "# file mode: input=%s format=%s bits=%zu blocks=%zu code=%s [n=%d,k=%d] errors/block=%d\n"
           "# result: correct=%d detected=%d miscorrected=%d\n"
           "# time: encode %.6f s decode %.6f s\n",
-          inpath, informat, nbits, blocks, B->name, B->n, B->k, nerr, good,
-          detected, wrong, enc_time, dec_time);
-  free(src);
-  free(decoded);
-  free(msg);
-  free(cw);
-  free(rv);
-  free(out);
-  free(ep);
+          inpath, informat, nbits, blocks, B->name, B->n, B->k, nerr,
+          good, detected, wrong, enc_time, dec_time);
+  free(src); free(decoded); free(msg); free(cw); free(rv); free(out); free(ep);
 }
 
 /* ---- binary codes: bch / alt / goppa / golay ---- */
 static void run_bincode(const BinCode *B, int trials, int nerr, int nera,
                         int verbose, int showv) {
   int n = B->n, k = B->k;
-  if (nera && B->kind != BC_ALT && B->kind != BC_LDPC)
-    die("--erasures is supported for bch / alt / ldpc codes (and grs, concat)");
-  if (nera && g_alt_eea)
-    die("-eea currently supports errors only; use the default BM decoder for erasures");
+  if (nera && B->kind != BC_ALT)
+    die("--erasures is supported for bch / alt codes (and grs, concat)");
   if (nerr + nera > n)
     die("too many errors/erasures for n=%d", n);
   uint8_t *msg = malloc((size_t)k), *cw = malloc((size_t)n),
@@ -11036,119 +9486,12 @@ static void run_bincode(const BinCode *B, int trials, int nerr, int nera,
 }
 
 /* ---- GRS ---- */
-static int ecp_gf_nullspace(const GF *F, fe *A, int E, int K, fe **out) {
-  int *pc=malloc(sizeof(int)*(size_t)K), rk=0;
-  if(!pc) return -1;
-  for(int c=0;c<K && rk<E;c++) {
-    int p=rk; while(p<E && !A[(size_t)p*K+c]) p++;
-    if(p==E) continue;
-    if(p!=rk) for(int j=0;j<K;j++){fe z=A[(size_t)p*K+j];A[(size_t)p*K+j]=A[(size_t)rk*K+j];A[(size_t)rk*K+j]=z;}
-    fe iv=ginv(F,A[(size_t)rk*K+c]);
-    for(int j=c;j<K;j++) A[(size_t)rk*K+j]=gmul(F,A[(size_t)rk*K+j],iv);
-    for(int q=rk+1;q<E;q++) {
-      fe f=A[(size_t)q*K+c]; if(!f) continue;
-      for(int j=c;j<K;j++) A[(size_t)q*K+j]^=gmul(F,f,A[(size_t)rk*K+j]);
-    }
-    pc[rk++]=c;
-  }
-  unsigned char *isp=calloc((size_t)K,1);
-  for(int i=0;i<rk;i++) isp[pc[i]]=1;
-  int dim=K-rk; fe *B=calloc((size_t)(dim?dim:1)*K,sizeof(fe));
-  if(!isp||!B){free(pc);free(isp);free(B);return -1;}
-  int bi=0;
-  for(int f=0;f<K;f++) if(!isp[f]) {
-    fe *x=B+(size_t)bi*K; x[f]=1;
-    for(int i=rk-1;i>=0;i--) {
-      int c=pc[i]; fe z=0;
-      for(int j=c+1;j<K;j++) if(A[(size_t)i*K+j]&&x[j]) z^=gmul(F,A[(size_t)i*K+j],x[j]);
-      x[c]=z;
-    }
-    bi++;
-  }
-  free(pc);free(isp);*out=B;return dim;
-}
-static int ecp_gf_fit_support(const GF *F,int n,int k,const fe *G,const fe *y,
-                              const int *support,int ns,fe *err) {
-  int rows=n-ns,W=k+1;if(rows<k)return 0;
-  fe *A=calloc((size_t)rows*W,sizeof(fe));int *pc=malloc(sizeof(int)*(size_t)k);
-  if(!A||!pc){free(A);free(pc);return 0;}
-  int rr=0;
-  for(int p=0;p<n;p++){int skip=0;for(int q=0;q<ns;q++)if(support[q]==p){skip=1;break;}if(skip)continue;
-    for(int j=0;j<k;j++) A[(size_t)rr*W+j]=G[(size_t)j*n+p];
-    A[(size_t)rr*W+k]=y[p]; rr++;}
-  int rank=0;
-  for(int c=0;c<k;c++){int p=rank;while(p<rows&&!A[(size_t)p*W+c])p++;if(p==rows){free(A);free(pc);return 0;}
-    if(p!=rank)for(int j=c;j<W;j++){fe z=A[(size_t)p*W+j];A[(size_t)p*W+j]=A[(size_t)rank*W+j];A[(size_t)rank*W+j]=z;}
-    fe iv=ginv(F,A[(size_t)rank*W+c]);for(int j=c;j<W;j++)A[(size_t)rank*W+j]=gmul(F,A[(size_t)rank*W+j],iv);
-    for(int q=0;q<rows;q++)if(q!=rank){fe f=A[(size_t)q*W+c];if(!f)continue;for(int j=c;j<W;j++)A[(size_t)q*W+j]^=gmul(F,f,A[(size_t)rank*W+j]);}
-    pc[rank++]=c;}
-  for(int q=k;q<rows;q++)if(A[(size_t)q*W+k]){free(A);free(pc);return 0;}
-  fe *msg=calloc((size_t)k,sizeof(fe));if(!msg){free(A);free(pc);return 0;}
-  for(int q=0;q<k;q++)msg[pc[q]]=A[(size_t)q*W+k];
-  for(int q=0;q<ns;q++){int p=support[q];fe cw=0;for(int j=0;j<k;j++)if(msg[j])cw^=gmul(F,msg[j],G[(size_t)j*n+p]);err[q]=y[p]^cw;if(!err[q]){free(A);free(pc);free(msg);return 0;}}
-  free(A);free(pc);free(msg);return 1;
-}
-static int ecp_gf_support_rec(const GF *F,int n,int k,const fe *G,const fe *y,
- const int *cand,int nc,int t,int start,int depth,int *work,int *best,fe *wv,fe *bv,unsigned long *tries){
-  if(depth==t){if(++*tries>100000UL)return 0;if(ecp_gf_fit_support(F,n,k,G,y,work,t,wv)){memcpy(best,work,(size_t)t*sizeof(int));memcpy(bv,wv,(size_t)t*sizeof(fe));return 1;}return 0;}
-  for(int i=start;i<=nc-(t-depth);i++){work[depth]=cand[i];if(ecp_gf_support_rec(F,n,k,G,y,cand,nc,t,i+1,depth+1,work,best,wv,bv,tries))return 1;if(*tries>100000UL)return 0;}return 0;
-}
-
-static int ecp_grs_decode(GRS *G, const fe *received, int t) {
-  int n=G->n,k=G->k;
-  if (t<0 || 2*t>n-k) return -1;
-  int da=t+1, *cand=malloc(sizeof(int)*(size_t)n);
-  fe *S=calloc((size_t)(t?t:1)*da,sizeof(fe)), *K=NULL;
-  if(!cand||!S){free(cand);free(S);return -1;}
-  for(int j=0;j<t;j++) for(int l=0;l<da;l++) {
-    fe acc=0;
-    for(int i=0;i<n;i++) {
-      fe pw=1;
-      for(int z=0;z<j+l;z++) pw=gmul(G->F,pw,G->al[i]);
-      acc ^= gmul(G->F,gmul(G->F,G->y[i],received[i]),pw);
-    }
-    S[(size_t)j*da+l]=acc;
-  }
-  int dk=ecp_gf_nullspace(G->F,S,t,da,&K); free(S);
-  if(dk<=0||!K){free(K);free(cand);return -1;}
-  int nc=0;
-  for(int i=0;i<n;i++) {
-    int common=1;
-    for(int q=0;q<dk&&common;q++) {
-      fe z=0;
-      for(int l=0;l<da;l++) if(K[(size_t)q*da+l]) {
-        fe pw=1; for(int h=0;h<l;h++) pw=gmul(G->F,pw,G->al[i]);
-        z ^= gmul(G->F,K[(size_t)q*da+l],pw);
-      }
-      if(z) common=0;
-    }
-    if(common) cand[nc++]=i;
-  }
-  free(K);
-  fe *CG=calloc((size_t)k*n,sizeof(fe));
-  int *work=malloc(sizeof(int)*(size_t)(t?t:1)),*best=malloc(sizeof(int)*(size_t)(t?t:1));
-  fe *wv=malloc(sizeof(fe)*(size_t)(t?t:1)),*bv=malloc(sizeof(fe)*(size_t)(t?t:1));
-  if(!CG||!work||!best||!wv||!bv){free(cand);free(CG);free(work);free(best);free(wv);free(bv);return -1;}
-  for(int j=0;j<k;j++) for(int i=0;i<n;i++) {
-    fe pw=1; for(int h=0;h<j;h++) pw=gmul(G->F,pw,G->al[i]);
-    CG[(size_t)j*n+i]=gmul(G->F,G->v[i],pw);
-  }
-  unsigned long tries=0;
-  int found=(nc>=t)&&ecp_gf_support_rec(G->F,n,k,CG,received,cand,nc,t,0,0,work,best,wv,bv,&tries);
-  free(cand);free(CG);free(work);free(wv);
-  if(!found){free(best);free(bv);return -1;}
-  for(int q=0;q<t;q++){G->pos[q]=best[q];G->val[q]=bv[q];}
-  G->found=t;
-  free(best);free(bv);return t;
-}
-
 static void run_grs(GRS *G, int trials, int nerr, int nera, int verbose,
-                    int showv, int use_ecp) {
+                    int showv) {
   int n = G->n, k = G->k;
   const GF *F = G->F;
-  fe *msg = malloc(sizeof(fe) * (size_t)k),
-     *dm = malloc(sizeof(fe) * (size_t)k), *cw = malloc(sizeof(fe) * (size_t)n),
-     *rv = malloc(sizeof(fe) * (size_t)n),
+  fe *msg = malloc(sizeof(fe) * (size_t)k), *dm = malloc(sizeof(fe) * (size_t)k),
+     *cw = malloc(sizeof(fe) * (size_t)n), *rv = malloc(sizeof(fe) * (size_t)n),
      *out = malloc(sizeof(fe) * (size_t)n);
   uint8_t *era = calloc((size_t)n, 1), *used = calloc((size_t)n, 1);
   int *ep = malloc(sizeof(int) * (size_t)(nerr + 1)),
@@ -11158,10 +9501,6 @@ static void run_grs(GRS *G, int trials, int nerr, int nera, int verbose,
   int quiet = trials > 1 && !verbose;
   if (nerr + nera > n)
     die("too many errors/erasures for n=%d", n);
-  if (use_ecp && nera)
-    die("ECP mode currently handles errors only; --erasures is not supported");
-  if (use_ecp && 2*nerr > n-k)
-    die("ECP conditions require 2*errors <= n-k (got %d > %d)",2*nerr,n-k);
   for (int tr = 0; tr < trials; ++tr) {
     for (int j = 0; j < k; ++j)
       msg[j] = (fe)(rnd() % (uint64_t)F->size);
@@ -11183,11 +9522,7 @@ static void run_grs(GRS *G, int trials, int nerr, int nera, int verbose,
       rv[xp[e]] = (fe)(rnd() % (uint64_t)F->size); /* garbage, ignored */
     }
     t0 = now();
-    int res = use_ecp ? ecp_grs_decode(G,rv,nerr) : grs_decode(G, rv, nera ? era : NULL, out);
-    if (use_ecp && res >= 0) {
-      memcpy(out,rv,sizeof(fe)*(size_t)n);
-      for(int q=0;q<G->found;q++) out[G->pos[q]] ^= G->val[q];
-    }
+    int res = grs_decode(G, rv, nera ? era : NULL, out);
     st.t_dec += now() - t0;
     int cls = res < 0 ? 1 : (memcmp(out, cw, sizeof(fe) * (size_t)n) ? 2 : 0);
     if (cls == 0) {
@@ -11197,8 +9532,8 @@ static void run_grs(GRS *G, int trials, int nerr, int nera, int verbose,
     }
     stat_add(&st, cls);
     if (!quiet) {
-      printf("# trial %d: %d errors + %d erasures -> %s%s", tr + 1, nerr, nera,
-             cls_name(cls), use_ecp ? " (ECP)" : "");
+      printf("# trial %d: %d errors + %d erasures -> %s", tr + 1, nerr, nera,
+             cls_name(cls));
       if (res >= 0)
         printf(", %d error values found", res);
       putchar('\n');
@@ -11225,9 +9560,8 @@ static void run_rank(Gab *G, int trials, int nerr, int verbose, int showv) {
   const GF *F = G->F;
   if (nerr > n)
     die("rank weight cannot exceed n");
-  fe *msg = malloc(sizeof(fe) * (size_t)k),
-     *dm = malloc(sizeof(fe) * (size_t)k), *cw = malloc(sizeof(fe) * (size_t)n),
-     *rv = malloc(sizeof(fe) * (size_t)n),
+  fe *msg = malloc(sizeof(fe) * (size_t)k), *dm = malloc(sizeof(fe) * (size_t)k),
+     *cw = malloc(sizeof(fe) * (size_t)n), *rv = malloc(sizeof(fe) * (size_t)n),
      *out = malloc(sizeof(fe) * (size_t)n), *e = malloc(sizeof(fe) * (size_t)n);
   Stat st = {0};
   int quiet = trials > 1 && !verbose;
@@ -11273,75 +9607,14 @@ static void run_rank(Gab *G, int trials, int nerr, int verbose, int showv) {
 }
 
 /* ---- product code C1 x C2 : rows are C1 words (length n1), columns C2 ---- */
-/* Iterative bounded-distance product decoder.
- * Layout: n2 rows of length n1; C1 constrains rows and C2 columns.
- * Return the number of sweeps, or -1 if the final array is not in C1 x C2.
- * An intermediate component failure is not fatal: the orthogonal pass may
- * still make progress. */
-static int product_decode(const BinCode *C1, const BinCode *C2, uint8_t *R,
-                          int iters) {
-  const int n1 = C1->n, n2 = C2->n;
-  uint8_t *tmp = malloc((size_t)(n1 > n2 ? n1 : n2));
-  uint8_t *col = malloc((size_t)n2), *col2 = malloc((size_t)n2);
-  if (!tmp || !col || !col2) {
-    free(tmp);
-    free(col);
-    free(col2);
-    return -1;
-  }
-  int sweeps = 0;
-  for (int it = 0; it < iters; ++it) {
-    int changed = 0;
-    ++sweeps;
-    for (int i = 0; i < n2; ++i) {
-      uint8_t *row = R + (size_t)i * n1;
-      int rc = bc_decode(C1, row, NULL, tmp);
-      if (rc > 0 && memcmp(row, tmp, (size_t)n1)) {
-        memcpy(row, tmp, (size_t)n1);
-        ++changed;
-      }
-    }
-    for (int j = 0; j < n1; ++j) {
-      for (int i = 0; i < n2; ++i)
-        col[i] = R[(size_t)i * n1 + j];
-      int rc = bc_decode(C2, col, NULL, col2);
-      if (rc > 0 && memcmp(col, col2, (size_t)n2)) {
-        for (int i = 0; i < n2; ++i)
-          R[(size_t)i * n1 + j] = col2[i];
-        ++changed;
-      }
-    }
-    if (!changed)
-      break;
-  }
-  /* Verify every row and column after the last sweep. */
-  int valid = 1;
-  for (int i = 0; i < n2 && valid; ++i) {
-    const uint8_t *row = R + (size_t)i * n1;
-    int rc = bc_decode(C1, row, NULL, tmp);
-    if (rc < 0 || memcmp(row, tmp, (size_t)n1))
-      valid = 0;
-  }
-  for (int j = 0; j < n1 && valid; ++j) {
-    for (int i = 0; i < n2; ++i)
-      col[i] = R[(size_t)i * n1 + j];
-    int rc = bc_decode(C2, col, NULL, col2);
-    if (rc < 0 || memcmp(col, col2, (size_t)n2))
-      valid = 0;
-  }
-  free(tmp);
-  free(col);
-  free(col2);
-  return valid ? sweeps : -1;
-}
-
 static void run_product(const BinCode *C1, const BinCode *C2, int trials,
                         int nerr, int iters, int verbose, int showv) {
   int n1 = C1->n, k1 = C1->k, n2 = C2->n, k2 = C2->k, N = n1 * n2;
   if (nerr > N)
     die("too many errors for the %d x %d array", n2, n1);
   uint8_t *msg = malloc((size_t)k1 * k2), *A = malloc((size_t)N),
-          *R = malloc((size_t)N), *col = malloc((size_t)n2),
+          *R = malloc((size_t)N), *tmp = malloc((size_t)(n1 > n2 ? n1 : n2)),
+          *col = malloc((size_t)n2), *col2 = malloc((size_t)n2),
           *cm = malloc((size_t)k2);
   int *ep = malloc(sizeof(int) * (size_t)(nerr + 1));
   Stat st = {0};
@@ -11366,19 +9639,48 @@ static void run_product(const BinCode *C1, const BinCode *C2, int trials,
     for (int e = 0; e < nerr; ++e)
       R[ep[e]] ^= 1;
     t0 = now();
-    int sweeps = product_decode(C1, C2, R, iters);
+    int it, bad = 0;
+    for (it = 1; it <= iters; ++it) {
+      int changed = 0;
+      bad = 0;
+      for (int i = 0; i < n2; ++i) { /* rows */
+        int c = bc_decode(C1, R + i * n1, NULL, tmp);
+        if (c < 0)
+          ++bad;
+        else if (c > 0) {
+          memcpy(R + i * n1, tmp, (size_t)n1);
+          ++changed;
+        }
+      }
+      for (int j = 0; j < n1; ++j) { /* columns */
+        for (int i = 0; i < n2; ++i)
+          col[i] = R[i * n1 + j];
+        int c = bc_decode(C2, col, NULL, col2);
+        if (c < 0)
+          ++bad;
+        else if (c > 0) {
+          for (int i = 0; i < n2; ++i)
+            R[i * n1 + j] = col2[i];
+          ++changed;
+        }
+      }
+      if (!changed)
+        break;
+    }
     st.t_dec += now() - t0;
-    int cls = sweeps < 0 ? 1 : (memcmp(R, A, (size_t)N) ? 2 : 0);
+    int cls = bad ? 1 : (memcmp(R, A, (size_t)N) ? 2 : 0);
     if (cls == 0)
       for (int a = 0; a < k2; ++a)
         for (int b = 0; b < k1; ++b)
           if (R[C2->info[a] * n1 + C1->info[b]] != msg[a * k1 + b])
             cls = 2;
+    if (bad && !memcmp(R, A, (size_t)N))
+      cls = 0; /* all words are fine; "bad" came from an earlier sweep */
     stat_add(&st, cls);
     if (!quiet) {
       printf("# trial %d: %d errors in a %d x %d array -> %s (%d sweep%s)\n",
-             tr + 1, nerr, n2, n1, cls_name(cls), sweeps < 0 ? iters : sweeps,
-             (sweeps < 0 ? iters : sweeps) == 1 ? "" : "s");
+             tr + 1, nerr, n2, n1, cls_name(cls), it > iters ? iters : it,
+             (it > iters ? iters : it) == 1 ? "" : "s");
       if (showv && N <= 1024) {
         int diff = 0;
         for (int i = 0; i < N; ++i)
@@ -11390,119 +9692,11 @@ static void run_product(const BinCode *C1, const BinCode *C2, int trials,
   char what[64];
   snprintf(what, sizeof what, "%d random errors", nerr);
   stat_print(&st, what);
-  free(msg);
-  free(A);
-  free(R);
-  free(col);
-  free(cm);
-  free(ep);
-}
-
-
-/* ---- reproducible, independent RNG for concatenated-code noise ---- */
-static uint64_t concat_noise_rng = 0xD1B54A32D192ED03ULL;
-static uint64_t concat_noise_rnd(void) {
-  concat_noise_rng ^= concat_noise_rng << 13;
-  concat_noise_rng ^= concat_noise_rng >> 7;
-  concat_noise_rng ^= concat_noise_rng << 17;
-  return concat_noise_rng;
-}
-static void concat_noise_pick(int n, int count, int *dst) {
-  if (n < 1 || count < 0 || count > n)
-    die("invalid noise support size %d in vector length %d", count, n);
-  for (int i = 0; i < count; ++i) {
-    int p, duplicate;
-    do {
-      p = (int)(concat_noise_rnd() % (uint64_t)n);
-      duplicate = 0;
-      for (int j = 0; j < i; ++j)
-        if (dst[j] == p) { duplicate = 1; break; }
-    } while (duplicate);
-    dst[i] = p;
-  }
-}
-/*
- * hqc: x*r2 XOR r1*y XOR e, cyclic convolution over Z/(noise_n).
- * andperm: pi1(x AND r1) XOR pi2(y AND r2) XOR e.
- * Each pi is an independent uniform random permutation; sampling the image
- * of the nonzero support is distribution-equivalent to constructing pi.
- * For noise_n > code_n, the vector is generated on the full ring and only
- * the codeword coordinates [0, code_n) are passed to the inner decoders.
- */
-static void concat_make_noise(uint8_t *out, int code_n, int noise_n,
-                              const char *model, int nerr,
-                              int omega, int omega_r, int omega_e) {
-  memset(out, 0, (size_t)code_n);
-  if (!strcmp(model, "uniform")) {
-    int *pos = malloc(sizeof(int) * (size_t)(nerr > 0 ? nerr : 1));
-    if (!pos) die("out of memory generating uniform noise");
-    concat_noise_pick(code_n, nerr, pos);
-    for (int i = 0; i < nerr; ++i) out[pos[i]] ^= 1;
-    free(pos);
-    return;
-  }
-  if (strcmp(model, "hqc") && strcmp(model, "andperm"))
-    die("--error-model must be uniform, hqc or andperm");
-  if (noise_n < code_n || noise_n < 1)
-    die("--noise-n must be at least the concatenated length %d", code_n);
-  if (omega < 0 || omega_r < 0 || omega_e < 0 ||
-      omega > noise_n || omega_r > noise_n || omega_e > noise_n)
-    die("structured noise needs valid --omega, --omega-r and --omega-e");
-  uint8_t *full = calloc((size_t)noise_n, 1);
-  int cap = omega > omega_r ? omega : omega_r;
-  if (cap < omega_e) cap = omega_e;
-  int *x = malloc(sizeof(int) * (size_t)(omega ? omega : 1));
-  int *y = malloc(sizeof(int) * (size_t)(omega ? omega : 1));
-  int *r1 = malloc(sizeof(int) * (size_t)(omega_r ? omega_r : 1));
-  int *r2 = malloc(sizeof(int) * (size_t)(omega_r ? omega_r : 1));
-  int *tmp = malloc(sizeof(int) * (size_t)(cap ? cap : 1));
-  int *perm = malloc(sizeof(int) * (size_t)(cap ? cap : 1));
-  int *e_pos = malloc(sizeof(int) * (size_t)(omega_e ? omega_e : 1));
-  uint8_t *mask = calloc((size_t)noise_n, 1);
-  if (!full || !x || !y || !r1 || !r2 || !tmp || !perm || !e_pos || !mask)
-    die("out of memory generating structured noise");
-  /*
-   * Common random numbers: both models use identical x,y,r1,r2 and e
-   * supports for a given seed. Only the operation that forms the first
-   * two components differs (cyclic convolution versus AND+permutation).
-   */
-  concat_noise_pick(noise_n, omega, x);
-  concat_noise_pick(noise_n, omega, y);
-  concat_noise_pick(noise_n, omega_r, r1);
-  concat_noise_pick(noise_n, omega_r, r2);
-  concat_noise_pick(noise_n, omega_e, e_pos);
-  if (!strcmp(model, "hqc")) {
-    for (int i = 0; i < omega; ++i)
-      for (int j = 0; j < omega_r; ++j)
-        full[(int)(((long long)x[i] + r2[j]) % noise_n)] ^= 1;
-    for (int i = 0; i < omega_r; ++i)
-      for (int j = 0; j < omega; ++j)
-        full[(int)(((long long)r1[i] + y[j]) % noise_n)] ^= 1;
-  } else {
-    int count = 0;
-    for (int i = 0; i < omega; ++i) mask[x[i]] = 1;
-    for (int i = 0; i < omega_r; ++i)
-      if (mask[r1[i]]) tmp[count++] = r1[i];
-    concat_noise_pick(noise_n, count, perm);
-    for (int i = 0; i < count; ++i) full[perm[i]] ^= 1;
-    memset(mask, 0, (size_t)noise_n);
-    count = 0;
-    for (int i = 0; i < omega; ++i) mask[y[i]] = 1;
-    for (int i = 0; i < omega_r; ++i)
-      if (mask[r2[i]]) tmp[count++] = r2[i];
-    concat_noise_pick(noise_n, count, perm);
-    for (int i = 0; i < count; ++i) full[perm[i]] ^= 1;
-  }
-  for (int i = 0; i < omega_e; ++i) full[e_pos[i]] ^= 1;
-  memcpy(out, full, (size_t)code_n);
-  free(full); free(x); free(y); free(r1); free(r2); free(tmp); free(perm);
-  free(e_pos); free(mask);
 }
 
 /* ---- concatenated code: outer GRS over GF(2^m), inner binary code ---- */
 static void run_concat(GRS *G, const BinCode *In, int trials, int nerr,
-                       int verbose, int showv, const char *error_model,
-                       int noise_n, int omega, int omega_r, int omega_e) {
+                       int verbose, int showv) {
   int no = G->n, ko = G->k, m = G->F->m, ni = In->n;
   long N = (long)no * ni;
   if (In->k < m)
@@ -11510,36 +9704,20 @@ static void run_concat(GRS *G, const BinCode *In, int trials, int nerr,
         m);
   if (nerr > N)
     die("too many errors for %ld bits", N);
-  fe *msg = malloc(sizeof(fe) * (size_t)ko),
-     *dm = malloc(sizeof(fe) * (size_t)ko),
-     *cw = malloc(sizeof(fe) * (size_t)no),
-     *rs = malloc(sizeof(fe) * (size_t)no),
+  fe *msg = malloc(sizeof(fe) * (size_t)ko), *dm = malloc(sizeof(fe) * (size_t)ko),
+     *cw = malloc(sizeof(fe) * (size_t)no), *rs = malloc(sizeof(fe) * (size_t)no),
      *os = malloc(sizeof(fe) * (size_t)no);
-  uint8_t *bits = malloc((size_t)N), *ib = malloc((size_t)In->k),
+  uint8_t *bits = malloc((size_t)N), *sent = malloc((size_t)N),
+          *decoded = malloc((size_t)N), *ib = malloc((size_t)In->k),
           *era = calloc((size_t)no, 1), *dec = malloc((size_t)ni);
-  uint8_t *noise = calloc((size_t)N, 1);
-  uint64_t *total_hist = calloc((size_t)N + 1U, sizeof(uint64_t));
-  uint64_t *block_hist = calloc((size_t)ni + 1U, sizeof(uint64_t));
-  uint64_t *position_hits = calloc((size_t)N, sizeof(uint64_t));
-  uint64_t adjacent_pair_hits = 0;
-  if (!bits || !ib || !era || !dec || !noise || !total_hist ||
-      !block_hist || !position_hits)
-    die("out of memory in concatenated-code experiment");
-  if (N > 2147483647L)
-    die("concatenated vector is too long for this noise generator");
-  if (!strcmp(error_model, "uniform")) {
-    if (nerr < 0 || nerr > N) die("invalid --errors for uniform noise");
-  } else if (!strcmp(error_model, "hqc") || !strcmp(error_model, "andperm")) {
-    if (noise_n == 0) noise_n = (int)N;
-    if (noise_n < N)
-      die("--noise-n must be >= concatenated length %ld", N);
-  } else {
-    die("--error-model must be uniform, hqc or andperm");
-  }
+  if (!msg || !dm || !cw || !rs || !os || !bits || !sent || !decoded ||
+      !ib || !era || !dec)
+    die("out of memory in concatenated-code test");
+  int complement_matches = 0;
+  long long decoded_distance_sum = 0;
+  int decoded_words = 0;
+  int *ep = malloc(sizeof(int) * (size_t)(nerr + 1));
   Stat st = {0};
-  uint64_t sum_total_weight = 0, sum_block_weight = 0;
-  long double sum_block_weight_sq = 0.0L;
-  int min_total_weight = 2147483647, max_total_weight = 0, max_block_weight = 0;
   int quiet = trials > 1 && !verbose;
   for (int tr = 0; tr < trials; ++tr) {
     for (int j = 0; j < ko; ++j)
@@ -11553,32 +9731,10 @@ static void run_concat(GRS *G, const BinCode *In, int trials, int nerr,
       bc_encode(In, ib, bits + (long)i * ni);
     }
     st.t_enc += now() - t0;
-    concat_make_noise(noise, (int)N,
-                      !strcmp(error_model, "uniform") ? (int)N : noise_n,
-                      error_model, nerr, omega, omega_r, omega_e);
-    int total_weight = 0;
-    for (long j = 0; j < N; ++j) {
-      if (noise[j]) {
-        bits[j] ^= 1;
-        ++total_weight;
-        ++position_hits[j];
-      }
-    }
-    for (long j = 0; j < N; ++j)
-      if (noise[j] && noise[(j + 1) % N]) ++adjacent_pair_hits;
-    ++total_hist[total_weight];
-    sum_total_weight += (uint64_t)total_weight;
-    if (total_weight < min_total_weight) min_total_weight = total_weight;
-    if (total_weight > max_total_weight) max_total_weight = total_weight;
-    for (int bi = 0; bi < no; ++bi) {
-      int bw = 0;
-      const uint8_t *bp = noise + (long)bi * ni;
-      for (int bj = 0; bj < ni; ++bj) bw += bp[bj] != 0;
-      ++block_hist[bw];
-      sum_block_weight += (uint64_t)bw;
-      sum_block_weight_sq += (long double)bw * (long double)bw;
-      if (bw > max_block_weight) max_block_weight = bw;
-    }
+    memcpy(sent, bits, (size_t)N);
+    pick((int)N, nerr, ep, NULL);
+    for (int e = 0; e < nerr; ++e)
+      bits[ep[e]] ^= 1;
     t0 = now();
     int nera = 0;
     for (int i = 0; i < no; ++i) {
@@ -11600,1356 +9756,94 @@ static void run_concat(GRS *G, const BinCode *In, int trials, int nerr,
     int res = grs_decode(G, rs, nera ? era : NULL, os);
     st.t_dec += now() - t0;
     int cls = res < 0 ? 1 : (memcmp(os, cw, sizeof(fe) * (size_t)no) ? 2 : 0);
-    if (cls == 0) {
-      grs_message(G, os, dm);
-      if (memcmp(dm, msg, sizeof(fe) * (size_t)ko))
-        cls = 2;
+    int decoded_distance = -1, complement_match = 0;
+    if (res >= 0) {
+      /* Re-encode the decoded outer word to compare the actual binary
+         concatenated codeword, not just its outer symbols. */
+      for (int i = 0; i < no; ++i) {
+        memset(ib, 0, (size_t)In->k);
+        for (int b = 0; b < m; ++b)
+          ib[b] = (uint8_t)((os[i] >> b) & 1);
+        bc_encode(In, ib, decoded + (long)i * ni);
+      }
+      decoded_distance = 0;
+      complement_match = 1;
+      for (long j = 0; j < N; ++j) {
+        decoded_distance += (decoded[j] != sent[j]);
+        if (decoded[j] != (uint8_t)(sent[j] ^ 1u))
+          complement_match = 0;
+      }
+      decoded_distance_sum += decoded_distance;
+      decoded_words++;
+      complement_matches += complement_match;
+      if (cls == 0 && decoded_distance != 0)
+        cls = 2; /* defensive consistency check */
+      if (cls == 0) {
+        grs_message(G, os, dm);
+        if (memcmp(dm, msg, sizeof(fe) * (size_t)ko))
+          cls = 2;
+      }
     }
     stat_add(&st, cls);
     if (!quiet) {
-      printf("# trial %d: %d effective bit errors (%s) -> inner erasures %d of %d blocks -> "
+      printf("# trial %d: %d bit errors -> inner erasures %d of %d blocks -> "
              "%s\n",
-             tr + 1, total_weight, error_model, nera, no, cls_name(cls));
+             tr + 1, nerr, nera, no, cls_name(cls));
+      if (res >= 0)
+        printf("# decoded binary codeword distance from transmitted = %d; "
+               "all-one-complement match = %s\n",
+               decoded_distance, complement_match ? "yes" : "no");
       if (showv && res >= 0)
         printf("# outer decoder located %d symbol positions\n", res);
     }
   }
-  char what[96];
-  snprintf(what, sizeof what, "%s noise", error_model);
+  char what[64];
+  snprintf(what, sizeof what, "%d random bit errors", nerr);
   stat_print(&st, what);
-  {
-    long failures = (long)st.fail + (long)st.wrong;
-    long double phat = (long double)failures / (long double)st.trials;
-    const long double z = 1.959963984540054L, z2 = z * z;
-    long double den = 1.0L + z2 / (long double)st.trials;
-    long double center = (phat + z2 / (2.0L * (long double)st.trials)) / den;
-    long double half = z * sqrtl(phat * (1.0L - phat) /
-                        (long double)st.trials +
-                        z2 / (4.0L * (long double)st.trials *
-                              (long double)st.trials)) / den;
-    printf("# simulated DFR = %.6Le (%ld/%d), Wilson 95%% CI [%.6Le, %.6Le]\n",
-           phat, failures, st.trials,
-           center - half < 0.0L ? 0.0L : center - half,
-           center + half > 1.0L ? 1.0L : center + half);
-  }
-  printf("# noise model: %s", error_model);
-  if (!strcmp(error_model, "uniform"))
-    printf(", fixed requested weight=%d\n", nerr);
-  else
-    printf(", ring length=%d, omega=%d, omega_r=%d, omega_e=%d\n",
-           noise_n, omega, omega_r, omega_e);
-  printf("# effective total error weight: mean=%.6f, min=%d, max=%d\n",
-         (double)sum_total_weight / (double)trials,
-         min_total_weight, max_total_weight);
-  puts("# total-weight histogram: weight count");
-  for (long w = 0; w <= N; ++w)
-    if (total_hist[w]) printf("# %ld %llu\n", w,
-                              (unsigned long long)total_hist[w]);
-  {
-    long double samples = (long double)trials * (long double)no;
-    long double mean = samples > 0.0L ?
-        (long double)sum_block_weight / samples : 0.0L;
-    long double variance = samples > 0.0L ?
-        sum_block_weight_sq / samples - mean * mean : 0.0L;
-    if (variance < 0.0L) variance = 0.0L;
-    printf("# inner-block error weight: mean=%.6Lf, sd=%.6Lf, max=%d\n",
-           mean, sqrtl(variance), max_block_weight);
-    puts("# per-block-weight histogram: weight count");
-    for (int w = 0; w <= ni; ++w)
-      if (block_hist[w]) printf("# %d %llu\n", w,
-                                (unsigned long long)block_hist[w]);
-  }
-  {
-    long double expected = (long double)sum_total_weight / (long double)N;
-    long double chi2 = 0.0L;
-    uint64_t max_hits = 0;
-    if (expected > 0.0L) {
-      for (long j = 0; j < N; ++j) {
-        long double d = (long double)position_hits[j] - expected;
-        chi2 += d * d / expected;
-        if (position_hits[j] > max_hits) max_hits = position_hits[j];
-      }
-      long double p = expected / (long double)trials;
-      long double p11 = (long double)adjacent_pair_hits /
-                        ((long double)N * (long double)trials);
-      long double corr = (p > 0.0L && p < 1.0L) ?
-                         (p11 - p * p) / (p * (1.0L - p)) : 0.0L;
-      printf("# coordinate-position uniformity: chi2/dof=%.6Lf, max_hits=%llu, expected=%.6Lf\n",
-             chi2 / (long double)(N > 1 ? N - 1 : 1),
-             (unsigned long long)max_hits, expected);
-      printf("# adjacent-position correlation: p11=%.8Lf, rho=%.8Lf\n", p11, corr);
-    } else {
-      puts("# coordinate-position uniformity: no errors observed");
-    }
-  }
+  if (decoded_words)
+    printf("# decoded binary codeword distance: mean %.2f; exact all-one "
+           "complement matches %d/%d\n",
+           (double)decoded_distance_sum / decoded_words,
+           complement_matches, decoded_words);
   free(msg); free(dm); free(cw); free(rs); free(os);
-  free(bits); free(ib); free(era); free(dec); free(noise);
-  free(total_hist); free(block_hist); free(position_hits);
-}
-
-/* Rank of the erased-column submatrix H_E, used only for diagnostics. */
-static int ag_erasure_rank(const fe *VG, int rG, const int *Z, int nz) {
-  if (nz == 0) return 0;
-  fe *A = malloc(sizeof(fe) * (size_t)rG * (size_t)nz);
-  if (!A) return -1;
-  for (int i = 0; i < rG; ++i)
-    for (int j = 0; j < nz; ++j)
-      A[(size_t)i * nz + j] = VG[(size_t)i * npts + Z[j]];
-  int rank = 0;
-  for (int c = 0; c < nz && rank < rG; ++c) {
-    int p = rank;
-    while (p < rG && !A[(size_t)p * nz + c]) ++p;
-    if (p == rG) continue;
-    if (p != rank)
-      for (int j = c; j < nz; ++j) {
-        fe t = A[(size_t)p * nz + j];
-        A[(size_t)p * nz + j] = A[(size_t)rank * nz + j];
-        A[(size_t)rank * nz + j] = t;
-      }
-    fe iv = inv(A[(size_t)rank * nz + c]);
-    for (int j = c; j < nz; ++j)
-      A[(size_t)rank * nz + j] = mul(A[(size_t)rank * nz + j], iv);
-    for (int i = rank + 1; i < rG; ++i) {
-      fe f = A[(size_t)i * nz + c];
-      if (!f) continue;
-      for (int j = c; j < nz; ++j)
-        A[(size_t)i * nz + j] ^= mul(f, A[(size_t)rank * nz + j]);
-    }
-    ++rank;
-  }
-  free(A);
-  return rank;
-}
-
-/* ---- AG outer code concatenated with a binary alternant-family inner code ----
- * Each GF(2^m) outer symbol is mapped to its m binary coordinates, with
- * remaining inner information coordinates shortened to zero. Failed inner
- * decodes become symbol erasures. The AG parity-check matrix then solves
- * H_E * e_E = H * y, uniquely when the erased columns have full rank.
- */
-/* One-point Niederreiter-style concatenation:
- *  - inner blocks are binary alternant-family words (Goppa/alternant/BCH/
- *    Srivastava/GS);
- *  - failed inner blocks are replaced by the all-zero m-bit symbol;
- *  - the outer received word is passed directly to the ordinary Newton
- *    syndrome engine and FR-VOTE.  No outer Gen/VG/nullspace matrix is built.
- * The basis evaluations below are used only by this Monte-Carlo encoder to
- * create a valid transmitted outer word; they are not used by the decoder.
- */
-static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
-                                const char *inner_spec, unsigned poly,
-                                int trials, int nerr, int verbose,
-                                int showv, int burst, int interleave) {
-  int spec_m = 0;
-  if (!inner_spec || sscanf(inner_spec, "%*[^:]:%d", &spec_m) != 1) {
-    fprintf(stderr, "ERROR: --concat-inner needs a field-based binary code spec, e.g. goppa:m:t[:n] or alt:m:n:t.\n");
-    return 2;
-  }
-  if (spec_m != outer_m || outer_m != FM) {
-    fprintf(stderr, "ERROR: inner alternant-family and outer AG must use the same GF(2^m): inner=%d outer=%d active=%d.\n",
-            spec_m, outer_m, FM);
-    return 2;
-  }
-  BinCode *In = bc_parse(inner_spec, poly);
-  if ((In->kind != BC_GOPPA && In->kind != BC_ALT) || !In->alt || !In->info) {
-    fprintf(stderr, "ERROR: inner code must be a binary alternant-family code with an information-bit map.\n");
-    bc_free(In);
-    return 2;
-  }
-  if (In->k < outer_m) {
-    fprintf(stderr, "ERROR: inner binary code dimension must be at least m for FR-VOTE: k=%d, m=%d.\n",
-            In->k, outer_m);
-    bc_free(In);
-    return 2;
-  }
-  if (npts <= 0 || kcode <= 0 || kcode >= npts || trials <= 0) {
-    fprintf(stderr, "ERROR: invalid outer AG dimensions or trial count.\n");
-    bc_free(In);
-    return 2;
-  }
-  long long total64 = (long long)npts * In->n;
-  if (total64 > 200000000LL || total64 > 2147483647LL) {
-    fprintf(stderr, "ERROR: concatenated block length exceeds this build's limit.\n");
-    bc_free(In);
-    return 2;
-  }
-  int total = (int)total64, ni = In->n, m = outer_m;
-  if (nerr < 0 || nerr > total) {
-    fprintf(stderr, "ERROR: --errors must be in 0..%d for this concatenated code.\n", total);
-    bc_free(In);
-    return 2;
-  }
-  if (interleave < 1 || interleave > 256) {
-    fprintf(stderr, "ERROR: --interleave must be in 1..256.\n");
-    bc_free(In);
-    return 2;
-  }
-  if (interleave > npts) interleave = npts;
-  if (burst && nerr > ni * interleave) {
-    fprintf(stderr, "ERROR: burst length exceeds first interleaver group (%d bits).\n", ni * interleave);
-    bc_free(In);
-    return 2;
-  }
-
-  init_semigroup();
-  ASHIFT = basis[1].rho;
-  ROW_MAX = M_SYND - ASHIFT;
-  if (ROW_MAX <= 0) {
-    fprintf(stderr, "ERROR: invalid FR-VOTE reduction range (M=%d, shift=%d).\n",
-            M_SYND, ASHIFT);
-    bc_free(In);
-    return 2;
-  }
-  if (!nz_idx) {
-    nz_idx = malloc(sizeof(int) * (size_t)npts);
-    if (!nz_idx) {
-      fprintf(stderr, "ERROR: cannot allocate AG syndrome support index.\n");
-      bc_free(In);
-      return 2;
-    }
-  }
-  int *basis_rows = malloc(sizeof(int) * (size_t)kcode);
-  int br = 0;
-  if (!basis_rows) {
-    fprintf(stderr, "ERROR: out of memory selecting outer AG checks.\n");
-    bc_free(In);
-    return 2;
-  }
-  for (int i = 0; i < nbasis; ++i)
-    if (basis[i].rho <= M_SYND && br < kcode)
-      basis_rows[br++] = i;
-  if (br != kcode) {
-    fprintf(stderr, "ERROR: could not identify the %d outer Newton check functions.\n", kcode);
-    free(basis_rows);
-    bc_free(In);
-    return 2;
-  }
-
-  /* Find kcode independent columns of the AG check map H by incremental
-     elimination.  This small pivot block is used only to create test
-     codewords; the decoder never constructs or uses H, Gen, or VG. */
-  fe *ech = calloc((size_t)kcode * kcode, sizeof(fe));
-  fe *pivot_matrix = calloc((size_t)kcode * kcode, sizeof(fe));
-  fe *colv = malloc(sizeof(fe) * (size_t)kcode);
-  int *pivot_pos = malloc(sizeof(int) * (size_t)kcode);
-  uint8_t *ech_used = calloc((size_t)kcode, 1);
-  uint8_t *is_pivot = calloc((size_t)npts, 1);
-  if (!ech || !pivot_matrix || !colv || !pivot_pos || !ech_used || !is_pivot) {
-    fprintf(stderr, "ERROR: out of memory preparing the outer AG test encoder.\n");
-    free(basis_rows); free(ech); free(pivot_matrix); free(colv);
-    free(pivot_pos); free(ech_used); free(is_pivot); bc_free(In);
-    return 2;
-  }
-  int rank = 0;
-  for (int x = 0; x < npts && rank < kcode; ++x) {
-    for (int a = 0; a < kcode; ++a)
-      colv[a] = basis_value_at(basis_rows[a], x);
-    for (int r0 = 0; r0 < kcode; ++r0) {
-      if (!colv[r0]) continue;
-      if (ech_used[r0]) {
-        fe f = colv[r0]; /* echelon pivot is normalized to one */
-        for (int j = r0; j < kcode; ++j)
-          colv[j] ^= mul(f, ech[(size_t)r0 * kcode + j]);
-      } else {
-        fe iv = inv(colv[r0]);
-        for (int j = r0; j < kcode; ++j)
-          ech[(size_t)r0 * kcode + j] = mul(colv[j], iv);
-        ech_used[r0] = 1;
-        pivot_pos[rank] = x;
-        is_pivot[x] = 1;
-        for (int a = 0; a < kcode; ++a)
-          pivot_matrix[(size_t)a * kcode + rank] =
-              basis_value_at(basis_rows[a], x);
-        ++rank;
-        break;
-      }
-    }
-  }
-  if (rank != kcode) {
-    fprintf(stderr, "ERROR: AG check map has only %d independent columns; need %d.\n", rank, kcode);
-    free(basis_rows); free(ech); free(pivot_matrix); free(colv);
-    free(pivot_pos); free(ech_used); free(is_pivot); bc_free(In);
-    return 2;
-  }
-  free(ech); free(colv); free(ech_used);
-
-  fe *cw = calloc((size_t)npts, sizeof(fe));
-  fe *received = calloc((size_t)npts, sizeof(fe));
-  fe *corrected = calloc((size_t)npts, sizeof(fe));
-  fe *aug = malloc(sizeof(fe) * (size_t)kcode * (size_t)(kcode + 1));
-  uint8_t *bits = malloc((size_t)total);
-  uint8_t *txbits = malloc((size_t)total);
-  uint8_t *work = malloc((size_t)ni);
-  uint8_t *dec = malloc((size_t)ni);
-  uint8_t *reenc = malloc((size_t)ni);
-  uint8_t *ib = calloc((size_t)In->k, 1);
-  int *ep = malloc(sizeof(int) * (size_t)(nerr ? nerr : 1));
-  if (!cw || !received || !corrected || !aug || !bits || !txbits ||
-      !work || !dec || !reenc || !ib || !ep) {
-    fprintf(stderr, "ERROR: out of memory in AG/Goppa FR-VOTE concatenation.\n");
-    free(basis_rows); free(pivot_matrix); free(pivot_pos); free(is_pivot);
-    free(cw); free(received); free(corrected); free(aug);
-    free(bits); free(txbits); free(work); free(dec); free(reenc); free(ib); free(ep);
-    bc_free(In);
-    return 2;
-  }
-
-  int outer_k = npts - kcode;
-  int successes = 0, detected = 0, wrong = 0;
-  int inner_failures = 0, outer_errors_total = 0, max_outer_errors = 0;
-  double enc_total = 0.0, dec_total = 0.0;
-  printf("# concatenated code: outer AG[n=%d,k=%d] over GF(2^%d), inner binary %s [n=%d,k=%d]\n",
-         npts, outer_k, m, In->name, ni, In->k);
-  printf("# binary length N=%d, dimension K=%d; Goppa t=%d; interleave D=%d\n",
-         total, outer_k * m, In->t, interleave);
-  printf("# outer checks: %d Newton basis functions; decoder uses direct syndromes (no Gen/VG)\n", kcode);
-  printf("# outer decoder: Newton syndrome + FR-VOTE; failed inner blocks become zero symbols\n");
-
-  for (int tr = 0; tr < trials; ++tr) {
-    double t0 = now();
-    /* Random information coordinates, then solve only for the pivot
-       coordinates so that every Newton check sum_a c_a h_a(P) is zero. */
-    memset(cw, 0, sizeof(fe) * (size_t)npts);
-    for (int x = 0; x < npts; ++x)
-      if (!is_pivot[x])
-        cw[x] = (fe)(rnd() % (uint64_t)FS);
-    for (int a = 0; a < kcode; ++a) {
-      fe v = 0;
-      for (int x = 0; x < npts; ++x)
-        if (!is_pivot[x])
-          v ^= mul(cw[x], basis_value_at(basis_rows[a], x));
-      for (int j = 0; j < kcode; ++j)
-        aug[(size_t)a * (kcode + 1) + j] =
-            pivot_matrix[(size_t)a * kcode + j];
-      aug[(size_t)a * (kcode + 1) + kcode] = v;
-    }
-    /* Solve H_P c_P = H_free c_free over GF(2^m). */
-    for (int c = 0; c < kcode; ++c) {
-      int p0 = c;
-      while (p0 < kcode && !aug[(size_t)p0 * (kcode + 1) + c]) ++p0;
-      if (p0 == kcode) {
-        fprintf(stderr, "ERROR: singular outer AG encoder pivot system.\n");
-        free(basis_rows); free(pivot_matrix); free(pivot_pos); free(is_pivot);
-        free(cw); free(received); free(corrected); free(aug);
-        free(bits); free(txbits); free(work); free(dec); free(reenc); free(ib); free(ep);
-        bc_free(In);
-        return 2;
-      }
-      if (p0 != c)
-        for (int j = c; j <= kcode; ++j) {
-          fe z = aug[(size_t)c * (kcode + 1) + j];
-          aug[(size_t)c * (kcode + 1) + j] = aug[(size_t)p0 * (kcode + 1) + j];
-          aug[(size_t)p0 * (kcode + 1) + j] = z;
-        }
-      fe iv = inv(aug[(size_t)c * (kcode + 1) + c]);
-      for (int j = c; j <= kcode; ++j)
-        aug[(size_t)c * (kcode + 1) + j] =
-            mul(aug[(size_t)c * (kcode + 1) + j], iv);
-      for (int a = 0; a < kcode; ++a) {
-        if (a == c) continue;
-        fe f = aug[(size_t)a * (kcode + 1) + c];
-        if (!f) continue;
-        for (int j = c; j <= kcode; ++j)
-          aug[(size_t)a * (kcode + 1) + j] ^=
-              mul(f, aug[(size_t)c * (kcode + 1) + j]);
-      }
-    }
-    for (int j = 0; j < kcode; ++j)
-      cw[pivot_pos[j]] = aug[(size_t)j * (kcode + 1) + kcode];
-    /* Check the generated outer word before it enters the binary inner code. */
-    for (int a = 0; a < kcode; ++a) {
-      fe check = 0;
-      for (int x = 0; x < npts; ++x)
-        check ^= mul(cw[x], basis_value_at(basis_rows[a], x));
-      if (check) {
-        fprintf(stderr, "ERROR: test encoder produced a nonzero outer syndrome at row %d.\n", a);
-        free(basis_rows); free(pivot_matrix); free(pivot_pos); free(is_pivot);
-        free(cw); free(received); free(corrected); free(aug);
-        free(bits); free(txbits); free(work); free(dec); free(reenc); free(ib); free(ep);
-        bc_free(In);
-        return 2;
-      }
-    }
-    for (int x = 0; x < npts; ++x) {
-      for (int b = 0; b < m; ++b)
-        ib[b] = (uint8_t)((cw[x] >> b) & 1u);
-      bc_encode(In, ib, bits + (size_t)x * ni);
-    }
-    if (interleave == 1) {
-      memcpy(txbits, bits, (size_t)total);
-    } else {
-      for (int base = 0; base < npts; base += interleave) {
-        int width = npts - base;
-        if (width > interleave) width = interleave;
-        size_t txbase = (size_t)base * ni;
-        for (int j = 0; j < ni; ++j)
-          for (int b = 0; b < width; ++b)
-            txbits[txbase + (size_t)j * width + b] =
-                bits[(size_t)(base + b) * ni + j];
-      }
-    }
-    enc_total += now() - t0;
-
-    if (nerr) {
-      if (burst) {
-        int span = ni * interleave;
-        int start = (int)(rnd() % (uint64_t)(span - nerr + 1));
-        for (int e = 0; e < nerr; ++e) ep[e] = start + e;
-      } else {
-        pick(total, nerr, ep, NULL);
-      }
-    }
-    for (int e = 0; e < nerr; ++e) txbits[ep[e]] ^= 1u;
-    if (interleave == 1) {
-      memcpy(bits, txbits, (size_t)total);
-    } else {
-      for (int base = 0; base < npts; base += interleave) {
-        int width = npts - base;
-        if (width > interleave) width = interleave;
-        size_t txbase = (size_t)base * ni;
-        for (int j = 0; j < ni; ++j)
-          for (int b = 0; b < width; ++b)
-            bits[(size_t)(base + b) * ni + j] =
-                txbits[txbase + (size_t)j * width + b];
-      }
-    }
-
-    t0 = now();
-    int failed_blocks = 0;
-    for (int x = 0; x < npts; ++x) {
-      memcpy(work, bits + (size_t)x * ni, (size_t)ni);
-      int dr = bc_decode(In, work, NULL, dec);
-      if (dr < 0) {
-        ++failed_blocks;
-        ++inner_failures;
-        received[x] = 0;
-        continue;
-      }
-      fe sym = 0;
-      for (int b = 0; b < m; ++b) {
-        ib[b] = dec[In->info[b]] & 1u;
-        sym |= (fe)(ib[b] << b);
-      }
-      bc_encode(In, ib, reenc);
-      if (memcmp(reenc, dec, (size_t)ni) != 0) {
-        ++failed_blocks;
-        ++inner_failures;
-        received[x] = 0;
-      } else {
-        received[x] = sym;
-      }
-    }
-
-    /* The outer codeword has zero AG syndrome.  Therefore the syndrome of
-       this received symbol word is exactly the syndrome of its unknown error
-       vector; do not form that error vector or a parity-check matrix. */
-    int outer_weight = 0;
-    for (int x = 0; x < npts; ++x) {
-      fe ev = received[x] ^ cw[x];
-      if (ev) {
-        if (outer_weight >= MAXT) {
-          fprintf(stderr, "ERROR: outer symbol-error count exceeds decoder capacity (%d).\n", MAXT);
-          free(basis_rows); free(pivot_matrix); free(pivot_pos); free(is_pivot);
-          free(cw); free(received); free(corrected); free(aug);
-          free(bits); free(txbits); free(work); free(dec); free(reenc); free(ib); free(ep);
-          bc_free(In);
-          return 2;
-        }
-        true_pos[outer_weight] = x;
-        true_val[outer_weight] = ev;
-        ++outer_weight;
-      }
-    }
-    NUM_ERRORS = outer_weight; /* diagnostics/verification only */
-    outer_errors_total += outer_weight;
-    if (outer_weight > max_outer_errors) max_outer_errors = outer_weight;
-    Result outer_result;
-    memset(&outer_result, 0, sizeof outer_result);
-    int drc = 0;
-    int solved = (outer_weight == 0);
-    if (outer_weight != 0) {
-      set_received(received);
-      drc = decode_fr_vote(&outer_result, verbose, trials > 1);
-      solved = drc == 0 && !outer_result.failed && outer_result.resolved &&
-               !outer_result.overflow;
-    }
-    memcpy(corrected, received, sizeof(fe) * (size_t)npts);
-    if (solved) {
-      for (int q = 0; q < outer_result.nfound; ++q)
-        corrected[outer_result.pos[q]] ^= outer_result.val[q];
-      solved = memcmp(corrected, cw, sizeof(fe) * (size_t)npts) == 0;
-    }
-    dec_total += now() - t0;
-    if (solved) ++successes;
-    else if (drc != 0 || outer_result.failed || !outer_result.resolved || outer_result.overflow)
-      ++detected;
-    else
-      ++wrong;
-
-    if (trials == 1 || verbose)
-      printf("# trial %d: %d channel bit errors -> %d inner decode failures, %d outer symbol errors -> %s\n",
-             tr + 1, nerr, failed_blocks, outer_weight,
-             solved ? "EXACT RECOVERY" : (drc != 0 || outer_result.failed || !outer_result.resolved ? "DETECTED FAILURE" : "WRONG OUTER WORD"));
-    if (showv && solved && outer_weight)
-      printf("# outer FR-VOTE recovered %d symbol errors exactly\n", outer_weight);
-  }
-
-  printf("\n# AG/alternant-family concatenation (Niederreiter outer syndrome): %s\n",
-         successes == trials ? "[OK]" : "[FAIL]");
-  printf("# Exact recoveries : %d/%d\n", successes, trials);
-  printf("# Detected failures: %d\n", detected);
-  printf("# Wrong outer words: %d\n", wrong);
-  printf("# Inner alternant-family decode failures: %d\n", inner_failures);
-  printf("# Outer symbol errors: average %.2f, maximum %d\n",
-         trials ? (double)outer_errors_total / trials : 0.0, max_outer_errors);
-  printf("# Average encode   : %.6f s\n", enc_total / trials);
-  printf("# Average decode   : %.6f s\n", dec_total / trials);
-  printf("# RESULT: %s\n", successes == trials ? "PASS" : "FAIL");
-
-  free(basis_rows); free(pivot_matrix); free(pivot_pos); free(is_pivot);
-  free(cw); free(received); free(corrected); free(aug);
-  free(bits); free(txbits); free(work); free(dec); free(reenc); free(ib); free(ep);
-  bc_free(In);
-  return successes == trials ? 0 : 1;
-}
-
-static int ag_concat_run(const fe *Gen, const fe *VG, int npts, int kcode,
-                         int rG, int outer_m, const char *inner_spec,
-                         unsigned poly, int trials, int nerr, int verbose,
-                         int showv, int burst, int interleave) {
-  int spec_m = 0;
-  if (!inner_spec || sscanf(inner_spec, "%*[^:]:%d", &spec_m) != 1) {
-    fprintf(stderr, "ERROR: --concat-inner needs a field-based binary code spec, e.g. goppa:m:t[:n] or alt:m:n:t.\n");
-    return 2;
-  }
-  if (spec_m != outer_m) {
-    fprintf(stderr, "ERROR: inner alternant-family field degree m=%d does not match AG outer field degree m=%d.\n", spec_m, outer_m);
-    return 2;
-  }
-  BinCode *In = bc_parse(inner_spec, poly);
-  if ((In->kind != BC_GOPPA && In->kind != BC_ALT) || !In->alt) {
-    fprintf(stderr, "ERROR: AG concatenation requires a binary alternant-family inner code (goppa, alt, BCH, Srivastava or GS).\n");
-    bc_free(In);
-    return 2;
-  }
-  if (!In->alt || !In->info || In->k < outer_m) {
-    fprintf(stderr, "ERROR: inner binary dimension k=%d must be >= outer field degree m=%d.\n", In->k, outer_m);
-    bc_free(In);
-    return 2;
-  }
-  if (npts <= 0 || kcode <= 0 || rG <= 0 || kcode + rG != npts)
-    die("invalid AG generator/parity-check dimensions for concatenation");
-  long long total64 = (long long)npts * In->n;
-  if (total64 > 200000000LL || total64 > 2147483647LL)
-    die("concatenated block length is too large for this build");
-  int total = (int)total64, ni = In->n, m = outer_m;
-  if (nerr < 0 || nerr > total)
-    die("--errors must be in 0..%d for this concatenated code", total);
-  if (interleave < 1 || interleave > 256)
-    die("--interleave must be in 1..256 (1 disables interleaving)");
-  if (interleave > npts)
-    interleave = npts;
-  if (burst && nerr > ni * interleave)
-    die("--concat-burst requires --errors <= %d bits in the first interleaver group", ni * interleave);
-  fe *msg = calloc((size_t)kcode, sizeof(fe));
-  fe *cw = calloc((size_t)npts, sizeof(fe));
-  fe *received = calloc((size_t)npts, sizeof(fe));
-  fe *sigma = calloc((size_t)rG, sizeof(fe));
-  fe *erasval = calloc((size_t)npts, sizeof(fe));
-  int *erasures = malloc(sizeof(int) * (size_t)npts);
-  int *near_candidates = malloc(sizeof(int) * (size_t)npts);
-  int *inner_corr = calloc((size_t)npts, sizeof(int));
-  uint8_t *bits = malloc((size_t)total);       /* block-major encoded bits */
-  uint8_t *txbits = malloc((size_t)total);     /* transmitted/interleaved bits */
-  uint8_t *work = malloc((size_t)ni);          /* one deinterleaved block */
-  uint8_t *reenc = malloc((size_t)ni);         /* codeword validation scratch */
-  size_t ik = (size_t)(In->k > 0 ? In->k : 0);
-  uint8_t *ib = calloc(ik, 1);
-  uint8_t *dec = malloc((size_t)ni);
-  int *ep = malloc(sizeof(int) * (size_t)(nerr ? nerr : 1));
-  if (!msg || !cw || !received || !sigma || !erasval || !erasures ||
-      !bits || !txbits || !work || !reenc || !ib || !dec || !ep ||
-      !near_candidates || !inner_corr)
-    die("out of memory in AG/Goppa concatenation");
-  int successes = 0, detected = 0, miscorrected = 0;
-  int sum_erasures = 0, max_erasures = 0, rank_deficient = 0, inconsistent = 0;
-  int inner_decode_failures = 0, retry_recoveries = 0, retry_added = 0;
-  double enc_total = 0.0, dec_total = 0.0;
-  printf("# concatenated code: outer AG[n=%d,k=%d] over GF(2^%d), inner %s\n",
-         npts, kcode, m, In->name);
-  printf("# ---- channel error test ----\n");
-  printf("# injected bit errors per trial : %d\n", nerr);
-  printf("# number of trials              : %d\n", trials);
-  printf("# total injected bit errors     : %lld\n",
-         (long long)nerr * (long long)trials);
-  printf("# error pattern                 : %s\n",
-         burst ? "contiguous burst" : "random positions");
-  printf("# binary length N=%d, dimension K=%d, inner correction radius t=%d; interleave depth D=%d\n",
-         total, kcode * m, In->t, interleave);
-  printf("# outer erasure capacity is determined by rank of the erased columns of H\n");
-  for (int tr = 0; tr < trials; ++tr) {
-    for (int j = 0; j < kcode; ++j)
-      msg[j] = (fe)(rnd() % (uint64_t)FS);
-    double t0 = now();
-    memset(cw, 0, sizeof(fe) * (size_t)npts);
-    for (int j = 0; j < kcode; ++j)
-      if (msg[j])
-        for (int x = 0; x < npts; ++x)
-          cw[x] ^= mul(msg[j], Gen[(size_t)j * npts + x]);
-    for (int x = 0; x < npts; ++x) {
-      memset(ib, 0, ik);
-      for (int b = 0; b < m; ++b)
-        ib[b] = (uint8_t)((cw[x] >> b) & 1);
-      bc_encode(In, ib, bits + (size_t)x * ni);
-    }
-    /* Matrix-transpose interleaver: D adjacent codewords are written
-       column-wise, so a contiguous channel burst is spread over D blocks. */
-    if (interleave == 1) {
-      memcpy(txbits, bits, (size_t)total);
-    } else {
-      for (int base = 0; base < npts; base += interleave) {
-        int width = npts - base;
-        if (width > interleave) width = interleave;
-        size_t txbase = (size_t)base * ni;
-        for (int j = 0; j < ni; ++j)
-          for (int b = 0; b < width; ++b)
-            txbits[txbase + (size_t)j * width + b] =
-                bits[(size_t)(base + b) * ni + j];
-      }
-    }
-    enc_total += now() - t0;
-    if (nerr) {
-      if (burst) {
-        int span = ni * (interleave == 1 ? 1 : interleave);
-        if (nerr > span) die("burst exceeds first interleaver group");
-        int start = (int)(rnd() % (uint64_t)(span - nerr + 1));
-        for (int e = 0; e < nerr; ++e) ep[e] = start + e;
-      } else {
-        pick(total, nerr, ep, NULL);
-      }
-    }
-    for (int e = 0; e < nerr; ++e)
-      txbits[ep[e]] ^= 1;
-    /* Deinterleave before the inner decoders. */
-    if (interleave == 1) {
-      memcpy(bits, txbits, (size_t)total);
-    } else {
-      for (int base = 0; base < npts; base += interleave) {
-        int width = npts - base;
-        if (width > interleave) width = interleave;
-        size_t txbase = (size_t)base * ni;
-        for (int j = 0; j < ni; ++j)
-          for (int b = 0; b < width; ++b)
-            bits[(size_t)(base + b) * ni + j] =
-                txbits[txbase + (size_t)j * width + b];
-      }
-    }
-    t0 = now();
-    int nera = 0, ncand = 0;
-    memset(inner_corr, 0, sizeof(int) * (size_t)npts);
-    for (int x = 0; x < npts; ++x) {
-      memcpy(work, bits + (size_t)x * ni, (size_t)ni);
-      int dr = bc_decode(In, work, NULL, dec);
-      int valid = dr >= 0;
-      inner_corr[x] = dr;
-      fe sym = 0;
-      if (valid) {
-        /* bc_decode returns the corrected codeword. Read its systematic
-           information positions and enforce the shortened zero tail. */
-        for (int b = 0; b < In->k; ++b) {
-          uint8_t v = dec[In->info[b]] & 1;
-          if (b < m)
-            sym |= (fe)(v << b);
-          else if (v)
-            valid = 0;
-        }
-        if (valid) {
-          /* Re-encode and compare to reject any decoder output that is not
-             a valid codeword under the actual Goppa encoder. */
-          memset(ib, 0, ik);
-          for (int b = 0; b < In->k; ++b)
-            ib[b] = dec[In->info[b]] & 1;
-          bc_encode(In, ib, reenc);
-          if (memcmp(reenc, dec, (size_t)ni) != 0)
-            valid = 0;
-        }
-      }
-      if (!valid) {
-        inner_decode_failures++;
-        erasures[nera++] = x;
-        received[x] = 0;
-      } else {
-        received[x] = sym;
-        if (dr == In->t) near_candidates[ncand++] = x;
-      }
-    }
-    sum_erasures += nera;
-    if (nera > max_erasures) max_erasures = nera;
-    memset(sigma, 0, sizeof(fe) * (size_t)rG);
-    for (int s = 0; s < rG; ++s)
-      sigma[s] = dotv(VG + (size_t)s * npts, received, npts);
-    int solved = 1;
-    if (nera) {
-      if (nera > rG) {
-        solved = 0;
-        ++rank_deficient;
-      } else if (!solve_values(VG, rG, sigma, erasures, nera, erasval)) {
-        solved = 0;
-        int erank = ag_erasure_rank(VG, rG, erasures, nera);
-        if (erank >= 0 && erank < nera) ++rank_deficient;
-        else ++inconsistent;
-        if (trials == 1 || verbose)
-          printf("# erasure diagnostic: count=%d, rank(H_E)=%d, checks=%d, reason=%s\n",
-                 nera, erank, rG,
-                 (erank >= 0 && erank < nera) ? "rank deficient" : "inconsistent syndrome");
-      } else
-        for (int j = 0; j < nera; ++j)
-          received[erasures[j]] ^= erasval[j];
-    } else {
-      for (int s = 0; s < rG; ++s)
-        if (sigma[s]) { solved = 0; break; }
-    }
-    if (solved) {
-      /* Verify all outer parity checks after erasure correction. */
-      for (int s = 0; s < rG; ++s)
-        if (dotv(VG + (size_t)s * npts, received, npts)) {
-          solved = 0;
-          break;
-        }
-    }
-    /* A bounded-distance inner decoder can miscorrect to another valid
-       codeword. If the outer syndrome is inconsistent, progressively mark
-       inner blocks corrected at the boundary t as erasures and retry. */
-    if (!solved && nera < rG && ncand) {
-      int base_nera = nera;
-      for (int ci = 0; ci < ncand && nera < rG; ++ci) {
-        int x = near_candidates[ci];
-        erasures[nera++] = x;
-        received[x] = 0;
-        memset(sigma, 0, sizeof(fe) * (size_t)rG);
-        for (int q = 0; q < rG; ++q)
-          sigma[q] = dotv(VG + (size_t)q * npts, received, npts);
-        if (solve_values(VG, rG, sigma, erasures, nera, erasval)) {
-          for (int j = 0; j < nera; ++j)
-            received[erasures[j]] ^= erasval[j];
-          int checks_ok = 1;
-          for (int q = 0; q < rG; ++q)
-            if (dotv(VG + (size_t)q * npts, received, npts)) {
-              checks_ok = 0;
-              break;
-            }
-          if (checks_ok) {
-            solved = 1;
-            ++retry_recoveries;
-            retry_added += nera - base_nera;
-            break;
-          }
-          /* Restore the received word before trying the next candidate. */
-          for (int j = 0; j < nera; ++j)
-            received[erasures[j]] = 0;
-          for (int q = 0; q < npts; ++q) {
-            int is_erased = 0;
-            for (int j = 0; j < nera; ++j)
-              if (erasures[j] == q) { is_erased = 1; break; }
-            if (!is_erased && inner_corr[q] >= 0) {
-              /* Re-decode the saved channel block to restore its symbol. */
-              memcpy(work, bits + (size_t)q * ni, (size_t)ni);
-              if (bc_decode(In, work, NULL, dec) >= 0) {
-                fe sym = 0;
-                for (int b = 0; b < m; ++b)
-                  sym |= (fe)((dec[In->info[b]] & 1) << b);
-                received[q] = sym;
-              }
-            }
-          }
-          solved = 0;
-        }
-      }
-    }
-    int exact = solved && memcmp(received, cw, sizeof(fe) * (size_t)npts) == 0;
-    dec_total += now() - t0;
-    if (exact)
-      successes++;
-    else if (!solved)
-      detected++;
-    else
-      miscorrected++;
-    if (trials == 1 || verbose)
-      printf("# trial %d: %d bit errors (%s, D=%d) -> %d inner erasures / %d symbols -> %s\n",
-             tr + 1, nerr, burst ? "contiguous burst" : "random", interleave, nera, npts,
-             exact ? "EXACT RECOVERY" : (solved ? "WRONG OUTER WORD" : "DETECTED FAILURE"));
-    if (showv && solved)
-      printf("# outer parity checks: all %d rows satisfied\n", rG);
-  }
-  printf("\n");
-  printf("# AG/Goppa concatenation: %s\n",
-         successes == trials ? "[OK]" : "[FAIL]");
-  printf("# Exact recoveries : %d/%d\n", successes, trials);
-  printf("# Detected failures: %d\n", detected);
-  printf("# Wrong outer words: %d\n", miscorrected);
-  printf("# Inner decode failures (erasures): %d total / %d trials\n", inner_decode_failures, trials);
-  printf("# Erasures: average %.2f, maximum %d (outer checks %d)\n", trials ? (double)sum_erasures / trials : 0.0, max_erasures, rG);
-  printf("# Outer solve diagnostics: rank-deficient=%d, inconsistent=%d\n", rank_deficient, inconsistent);
-  printf("# Boundary-erasure retries: recovered=%d, added erasures=%d\n", retry_recoveries, retry_added);
-  printf("# Average encode   : %.6f s\n",
-         enc_total / (trials ? trials : 1));
-  printf("# Average decode   : %.6f s\n",
-         dec_total / (trials ? trials : 1));
-  printf("# RESULT: %s\n", successes == trials ? "PASS" : "FAIL");
-  free(msg); free(cw); free(received); free(sigma); free(erasval);
-  free(erasures); free(near_candidates); free(inner_corr); free(bits); free(txbits); free(work); free(reenc);
-  free(ib); free(dec); free(ep);
-  bc_free(In);
-  return successes == trials ? 0 : 1;
-}
-
-/* ================= decoding failure probability (DFR) =====================
- * --dfr --ber p     probability that the decoder does not return the
- *                   transmitted word when every bit of a block is flipped
- *                   independently with probability p (binary symmetric
- *                   channel), computed in the same two layers as the HQC
- *                   analysis:
- *     inner block   P(w errors) = Binomial(n,p)(w); for every weight w the
- *                   outcome (correct / detected failure / miscorrection) of
- *                   the real inner decoder is measured by Monte Carlo at
- *                   FIXED weight w (w <= t: always correct, no sampling).
- *     outer code    the block outcomes are iid, so the outer failure
- *                   probability  P(2E + S > D)  (E miscorrected blocks, S
- *                   detected failures, D = n_out - k_out) is an exact
- *                   multinomial sum, evaluated in the log domain (long
- *                   double), so values like 2^-128 are no problem.
- * Exact, no sampling: bch / alt / goppa / srivastava / gs / golay (strict
- * bounded-distance decoders: DFR = P(Bin(n,p) > t)) and rs / grs.
- * Monte Carlo per weight: rm / hadamard / ldpc, and the inner code of concat.
- * --dfr-sim N cross-checks the result by N end-to-end simulations.
- */
-typedef struct {
-  long T, nA, nB;
-} DfrCell;
-
-static long double dfr_lf(int n) { return lgammal((long double)n + 1.0L); }
-static long double dfr_lbin(int n, int k) {
-  return dfr_lf(n) - dfr_lf(k) - dfr_lf(n - k);
-}
-/* log of the Binomial(n,p) probability mass at w */
-static long double dfr_lpmf(int n, int w, long double p) {
-  if (w < 0 || w > n)
-    return -INFINITY;
-  if (p <= 0.0L)
-    return w == 0 ? 0.0L : -INFINITY;
-  if (p >= 1.0L)
-    return w == n ? 0.0L : -INFINITY;
-  return dfr_lbin(n, w) + (long double)w * logl(p) +
-         (long double)(n - w) * log1pl(-p);
-}
-static long double dfr_lse(long double x, long double y) {
-  if (x == -INFINITY)
-    return y;
-  if (y == -INFINITY)
-    return x;
-  if (x < y) {
-    long double t = x;
-    x = y;
-    y = t;
-  }
-  return x + log1pl(expl(y - x));
-}
-/* P(Bin(n,p) > t) */
-static long double dfr_tail(int n, long double p, int t) {
-  long double acc = -INFINITY;
-  for (int w = t + 1; w <= n; ++w)
-    acc = dfr_lse(acc, dfr_lpmf(n, w, p));
-  return acc == -INFINITY ? 0.0L : expl(acc);
-}
-/* Outer failure probability for n iid blocks, each a miscorrection with
- * probability b, a detected failure (erasure) with probability a and correct
- * otherwise: P(2E + S > D), the exact errors-and-erasures condition of the
- * GRS decoder.  Summed directly over the failing (E,S), never as 1 - P(ok). */
-static long double dfr_outer(int n, int D, long double a, long double b) {
-  long double c = 1.0L - a - b;
-  if (c < 0.0L)
-    c = 0.0L;
-  long double la = a > 0 ? logl(a) : -INFINITY;
-  long double lb = b > 0 ? logl(b) : -INFINITY;
-  long double lc = c > 0.0L ? log1pl(-(a + b)) : -INFINITY;
-  long double *lf = malloc(sizeof(long double) * (size_t)(n + 1));
-  if (!lf)
-    die("out of memory");
-  for (int i = 0; i <= n; ++i)
-    lf[i] = lgammal((long double)i + 1.0L);
-  long double acc = -INFINITY;
-  for (int e = 0; e <= n; ++e) {
-    if (e > 0 && b <= 0.0L)
-      break;
-    for (int s = 0; s + e <= n; ++s) {
-      if (s > 0 && a <= 0.0L)
-        break;
-      if (2 * e + s <= D)
-        continue;
-      int r = n - e - s;
-      if (r > 0 && c <= 0.0L)
-        continue;
-      long double t = lf[n] - lf[e] - lf[s] - lf[r];
-      if (e)
-        t += (long double)e * lb;
-      if (s)
-        t += (long double)s * la;
-      if (r)
-        t += (long double)r * lc;
-      acc = dfr_lse(acc, t);
-    }
-  }
-  free(lf);
-  return acc == -INFINITY ? 0.0L : expl(acc);
-}
-/* Wilson score interval for cnt successes in T trials */
-static void dfr_wilson(long cnt, long T, long double z, long double *lo,
-                       long double *hi) {
-  if (T <= 0) {
-    *lo = 0.0L;
-    *hi = 1.0L;
-    return;
-  }
-  long double ph = (long double)cnt / (long double)T, z2 = z * z;
-  long double den = 1.0L + z2 / (long double)T;
-  long double c = (ph + z2 / (2.0L * (long double)T)) / den;
-  long double h =
-      z *
-      sqrtl(ph * (1.0L - ph) / (long double)T +
-            z2 / (4.0L * (long double)T * (long double)T)) /
-      den;
-  *lo = cnt == 0 ? 0.0L : (c - h < 0.0L ? 0.0L : c - h);
-  *hi = cnt == T ? 1.0L : (c + h > 1.0L ? 1.0L : c + h);
-}
-static void dfr_bsc(uint8_t *v, int n, long double p) {
-  uint64_t thr = p >= 1.0L ? ~0ULL : (uint64_t)(p * 18446744073709551616.0L);
-  for (int i = 0; i < n; ++i)
-    if (rnd() < thr)
-      v[i] ^= 1;
-}
-static void dfr_print(const char *tag, long double v) {
-  if (v <= 0.0L)
-    printf("# %s = 0\n", tag);
-  else
-    printf("# %s = %.6Le  (2^%.2Lf)\n", tag, v, log2l(v));
-}
-static void dfr_print_range(const char *tag, long double lo, long double pt,
-                            long double hi) {
-  if (pt <= 0.0L && hi <= 0.0L) {
-    printf("# %s = 0\n", tag);
-    return;
-  }
-  printf("# %s = %.4Le  (2^%.2Lf)   bracket [%.3Le, %.3Le] = [2^%.2Lf, "
-         "2^%.2Lf]\n",
-         tag, pt, pt > 0 ? log2l(pt) : -INFINITY, lo, hi,
-         lo > 0 ? log2l(lo) : -INFINITY, hi > 0 ? log2l(hi) : -INFINITY);
-}
-/* one inner trial at exactly w bit errors.  symbits == 0: plain code (random
- * k-bit message).  symbits == m: concat inner block (m random message bits,
- * the rest shortened to zero), classified exactly as run_concat does.
- * returns 0 = correct, 1 = detected failure (erasure), 2 = miscorrection */
-static int dfr_trial(const BinCode *B, int symbits, int w, int *perm,
-                     uint8_t *msg, uint8_t *cw, uint8_t *rv, uint8_t *dec) {
-  int n = B->n, k = B->k;
-  for (int j = 0; j < k; ++j)
-    msg[j] = (uint8_t)((symbits == 0 || j < symbits) ? (rnd() & 1) : 0);
-  bc_encode(B, msg, cw);
-  memcpy(rv, cw, (size_t)n);
-  for (int i = 0; i < w; ++i) {
-    int j = i + (int)(rnd() % (uint64_t)(n - i));
-    int tmp = perm[i];
-    perm[i] = perm[j];
-    perm[j] = tmp;
-    rv[perm[i]] ^= 1;
-  }
-  int res = bc_decode(B, rv, NULL, dec);
-  if (res < 0)
-    return 1;
-  if (symbits == 0)
-    return memcmp(dec, cw, (size_t)n) ? 2 : 0;
-  int bad = 0, diff = 0;
-  for (int j = 0; j < k; ++j) {
-    uint8_t v = dec[B->info[j]];
-    if (j < symbits)
-      diff |= v != msg[j];
-    else if (v)
-      bad = 1;
-  }
-  if (bad)
-    return 1;
-  return diff ? 2 : 0;
-}
-/* Measure the inner decoder at every weight that matters under BSC(p) and
- * combine with the binomial weights.  a[]/b[] = detected-failure /
- * miscorrection probability of one block as {lower, point, upper}.
- * Pass 1 runs T trials at every weight with probability >= 2^-300; pass 2
- * keeps adding trials to the weight whose Wilson (z = 4) uncertainty
- * P(w)*(hi-pt) is largest, until the total uncertainty is below g_dfr_prec
- * times the total failure probability, g_dfr_max trials per weight or a
- * global budget of 20*g_dfr_max extra trials.  The bracket uses the Wilson
- * bounds and counts all neglected mass in the upper end. */
-static double g_dfr_prec = 0.3;
-static long g_dfr_max = 200000;
-typedef struct {
-  int w;
-  long double pi;
-  long T, nA, nB;
-} DfrW;
-static void dfr_scan(const BinCode *B, int symbits, long double p, int T,
-                     int verbose, long double a[3], long double b[3],
-                     long double *pruned) {
-  int n = B->n;
-  int w0 = (B->kind == BC_LDPC) ? 1 : B->t + 1; /* w <= t: always decoded */
-  if (w0 < 1)
-    w0 = 1;
-  const long double z = 4.0L, cut = -300.0L * logl(2.0L);
-  uint8_t *msg = malloc((size_t)B->k), *cw = malloc((size_t)n),
-          *rv = malloc((size_t)n), *dec = malloc((size_t)n);
-  int *perm = malloc(sizeof(int) * (size_t)n);
-  DfrW *W = malloc(sizeof(DfrW) * (size_t)(n + 1));
-  if (!msg || !cw || !rv || !dec || !perm || !W)
-    die("out of memory");
-  for (int i = 0; i < n; ++i)
-    perm[i] = i;
-  for (int i = 0; i < 3; ++i)
-    a[i] = b[i] = 0.0L;
-  *pruned = 0.0L;
-  int nw = 0;
-  for (int w = w0; w <= n; ++w) {
-    long double lp = dfr_lpmf(n, w, p);
-    if (lp < cut) {
-      *pruned += expl(lp);
-      continue;
-    }
-    W[nw].w = w;
-    W[nw].pi = expl(lp);
-    W[nw].T = W[nw].nA = W[nw].nB = 0;
-    ++nw;
-  }
-#define DFR_RUN(i, cnt)                                                        \
-  do {                                                                         \
-    for (long tr_ = 0; tr_ < (cnt); ++tr_) {                                   \
-      int cls_ = dfr_trial(B, symbits, W[i].w, perm, msg, cw, rv, dec);        \
-      W[i].nA += cls_ == 1;                                                    \
-      W[i].nB += cls_ == 2;                                                    \
-    }                                                                          \
-    W[i].T += (cnt);                                                           \
-  } while (0)
-  for (int i = 0; i < nw; ++i)
-    DFR_RUN(i, (long)T);
-  long budget = 20 * g_dfr_max;
-  for (;;) {
-    long double spt = 0.0L, su = 0.0L, best = 0.0L;
-    int bi = -1;
-    for (int i = 0; i < nw; ++i) {
-      long F = W[i].nA + W[i].nB;
-      long double ptF = (long double)F / (long double)W[i].T, lo, hi;
-      dfr_wilson(F, W[i].T, z, &lo, &hi);
-      long double u = W[i].pi * (hi - ptF);
-      spt += W[i].pi * ptF;
-      su += u;
-      if (W[i].T < g_dfr_max && u > best) {
-        best = u;
-        bi = i;
-      }
-    }
-    if (bi < 0 || budget <= 0)
-      break;
-    if (spt > 0.0L && su <= (long double)g_dfr_prec * spt)
-      break;
-    long add = W[bi].T;
-    if (W[bi].T + add > g_dfr_max)
-      add = g_dfr_max - W[bi].T;
-    if (add > budget)
-      add = budget;
-    DFR_RUN(bi, add);
-    budget -= add;
-  }
-#undef DFR_RUN
-  long double dom = 0.0L;
-  int domw = -1;
-  if (verbose)
-    printf("# weight  P(weight)      detected          miscorrected      "
-           "trials\n");
-  for (int i = 0; i < nw; ++i) {
-    long double alo, ahi, blo, bhi, pi = W[i].pi, Tl = (long double)W[i].T;
-    dfr_wilson(W[i].nA, W[i].T, z, &alo, &ahi);
-    dfr_wilson(W[i].nB, W[i].T, z, &blo, &bhi);
-    a[0] += pi * alo;
-    a[1] += pi * (long double)W[i].nA / Tl;
-    a[2] += pi * ahi;
-    b[0] += pi * blo;
-    b[1] += pi * (long double)W[i].nB / Tl;
-    b[2] += pi * bhi;
-    long double contrib = pi * (long double)(W[i].nA + W[i].nB) / Tl;
-    if (contrib > dom) {
-      dom = contrib;
-      domw = W[i].w;
-    }
-    if (verbose)
-      printf("# %5d   %.3Le   %8ld/%-8ld %8ld/%-8ld %ld\n", W[i].w, pi,
-             W[i].nA, W[i].T, W[i].nB, W[i].T, W[i].T);
-  }
-  b[2] += *pruned; /* unresolved mass counted as the worst case */
-  if (domw >= 0)
-    printf("# most of the failure probability comes from weight %d "
-           "(%.1Lf%% of the point estimate)\n",
-           domw,
-           100.0L * dom / (a[1] + b[1] > 0.0L ? (a[1] + b[1]) : 1.0L));
-  free(msg);
-  free(cw);
-  free(rv);
-  free(dec);
-  free(perm);
-  free(W);
-}
-/* independent end-to-end check for a plain binary code */
-static void dfr_sim_bincode(const BinCode *B, long double p, long N) {
-  int n = B->n, k = B->k;
-  uint8_t *msg = malloc((size_t)k), *cw = malloc((size_t)n),
-          *rv = malloc((size_t)n), *dec = malloc((size_t)n);
-  long fail = 0;
-  for (long tr = 0; tr < N; ++tr) {
-    for (int j = 0; j < k; ++j)
-      msg[j] = (uint8_t)(rnd() & 1);
-    bc_encode(B, msg, cw);
-    memcpy(rv, cw, (size_t)n);
-    dfr_bsc(rv, n, p);
-    int res = bc_decode(B, rv, NULL, dec);
-    if (res < 0 || memcmp(dec, cw, (size_t)n))
-      ++fail;
-  }
-  long double lo, hi;
-  dfr_wilson(fail, N, 3.0L, &lo, &hi);
-  printf("# simulation: %ld failures in %ld end-to-end trials = %.4Le  "
-         "[%.3Le, %.3Le] (Wilson, z=3)\n",
-         fail, N, (long double)fail / (long double)N, lo, hi);
-  free(msg);
-  free(cw);
-  free(rv);
-  free(dec);
-}
-/* independent end-to-end check for the concatenated code (same decoding
- * chain as run_concat: inner failures become erasures) */
-static void dfr_sim_concat(GRS *G, const BinCode *In, long double p, long N) {
-  int no = G->n, ko = G->k, m = G->F->m, ni = In->n;
-  long Nb = (long)no * ni;
-  fe *msg = malloc(sizeof(fe) * (size_t)ko), *cw = malloc(sizeof(fe) * (size_t)no),
-     *rs = malloc(sizeof(fe) * (size_t)no), *os = malloc(sizeof(fe) * (size_t)no);
-  uint8_t *bits = malloc((size_t)Nb), *ib = malloc((size_t)In->k),
-          *era = calloc((size_t)no, 1), *dec = malloc((size_t)ni);
-  long fail = 0;
-  for (long tr = 0; tr < N; ++tr) {
-    for (int j = 0; j < ko; ++j)
-      msg[j] = (fe)(rnd() % (uint64_t)G->F->size);
-    grs_encode(G, msg, cw);
-    for (int i = 0; i < no; ++i) {
-      memset(ib, 0, (size_t)In->k);
-      for (int b = 0; b < m; ++b)
-        ib[b] = (uint8_t)((cw[i] >> b) & 1);
-      bc_encode(In, ib, bits + (long)i * ni);
-    }
-    dfr_bsc(bits, (int)Nb, p);
-    int nera = 0;
-    for (int i = 0; i < no; ++i) {
-      int c = bc_decode(In, bits + (long)i * ni, NULL, dec), ok = c >= 0;
-      fe sym = 0;
-      if (ok)
-        for (int j = 0; j < In->k; ++j) {
-          uint8_t v = dec[In->info[j]];
-          if (j < m)
-            sym |= (fe)(v << j);
-          else if (v)
-            ok = 0;
-        }
-      era[i] = !ok;
-      nera += !ok;
-      rs[i] = ok ? sym : 0;
-    }
-    int res = grs_decode(G, rs, nera ? era : NULL, os);
-    if (res < 0 || memcmp(os, cw, sizeof(fe) * (size_t)no))
-      ++fail;
-  }
-  long double lo, hi;
-  dfr_wilson(fail, N, 3.0L, &lo, &hi);
-  printf("# simulation: %ld failures in %ld end-to-end trials = %.4Le  "
-         "[%.3Le, %.3Le] (Wilson, z=3)\n",
-         fail, N, (long double)fail / (long double)N, lo, hi);
-  free(msg);
-  free(cw);
-  free(rs);
-  free(os);
-  free(bits);
-  free(ib);
-  free(era);
-  free(dec);
-}
-static void dfr_bincode(const BinCode *B, long double p, int T, long sim,
-                        int verbose) {
-  printf("# DFR on BSC(p = %.6Lg), block length n = %d\n", p, B->n);
-  if (B->kind == BC_ALT || B->kind == BC_GOPPA || B->kind == BC_GOLAY) {
-    long double v = dfr_tail(B->n, p, B->t);
-    printf("# method: exact. The decoder is a strict bounded-distance decoder "
-           "(correct iff the number of errors w <= t = %d), so\n", B->t);
-    printf("#         DFR = P(Bin(%d, p) > %d)\n", B->n, B->t);
-    dfr_print("DFR", v);
-  } else {
-    long double a[3], b[3], pr;
-    printf("# method: Monte Carlo at fixed weight w (%d trials per weight) "
-           "combined with Binomial(n,p)(w)%s\n",
-           T,
-           B->kind == BC_LDPC ? "" : "; weights w <= t are correct by design");
-    dfr_scan(B, 0, p, T, verbose, a, b, &pr);
-    dfr_print_range("DFR", a[0] + b[0], a[1] + b[1], a[2] + b[2]);
-    printf("# (bracket: Wilson z=4 per weight; neglected mass %.2Le is "
-           "included in the upper end)\n",
-           pr);
-  }
-  if (sim > 0)
-    dfr_sim_bincode(B, p, sim);
-}
-static void dfr_grs(int n, int k, int m, long double p, long sim) {
-  (void)sim;
-  long double q = 1.0L - powl(1.0L - p, (long double)m); /* symbol error */
-  printf("# DFR on BSC(p = %.6Lg): symbol error probability q = 1-(1-p)^%d = "
-         "%.6Le\n",
-         p, m, q);
-  printf("# method: exact, P(2E > n-k) = P(Bin(%d, q) > %d)\n", n, (n - k) / 2);
-  dfr_print("DFR", dfr_outer(n, n - k, 0.0L, q));
-}
-/* concat: outer code of length no with D = (max 2E+S it handles), inner code
- * In carrying m message bits per symbol.  G != NULL enables --dfr-sim. */
-static void dfr_concat(const BinCode *In, int no, int D, int m, long double p,
-                       int T, long sim, GRS *G, int verbose) {
-  if (In->k < m)
-    die("inner code has k=%d < m=%d: choose an inner code with k >= m", In->k,
-        m);
-  long double a[3], b[3], pr;
-  printf("# DFR on BSC(p = %.6Lg); inner block n_in = %d, outer length %d, "
-         "outer decodes 2E+S <= %d\n",
-         p, In->n, no, D);
-  if (In->kind == BC_ALT || In->kind == BC_GOPPA || In->kind == BC_GOLAY)
-    printf("# inner blocks: P(w <= t=%d) is exact; weights above t measured "
-           "(%d trials each)\n",
-           In->t, T);
-  else
-    printf("# inner blocks measured by Monte Carlo at fixed weight (%d trials "
-           "per weight)\n",
-           T);
-  dfr_scan(In, m, p, T, verbose, a, b, &pr);
-  printf("# per inner block: correct %.6Lf, detected failure (erasure) "
-         "%.6Le, miscorrection (error) %.6Le\n",
-         1.0L - a[1] - b[1], a[1], b[1]);
-  long double lo = dfr_outer(no, D, a[0], b[0]);
-  long double pt = dfr_outer(no, D, a[1], b[1]);
-  long double hi = dfr_outer(no, D, a[2], b[2]);
-  dfr_print_range("DFR (errors and erasures)", lo, pt, hi);
-  dfr_print("DFR if every inner failure were a plain error (HQC-style, no "
-            "erasure information)",
-            dfr_outer(no, D, 0.0L, a[1] + b[1]));
-  printf("# (bracket: Wilson z=4 per weight; neglected inner mass %.2Le is "
-         "included in the upper end)\n",
-         pr);
-  if (sim > 0 && G)
-    dfr_sim_concat(G, In, p, sim);
-  else if (sim > 0)
-    printf("# --dfr-sim needs the built-in GRS outer code (not --dfr-outer)\n");
-}
-/* HQC noise e' = x*r2 - r1*y + e (x,y weight w; r1,r2 weight wr; e weight we)
- * in the coordinate-independent model: one coordinate of a product of two
- * sparse cyclic vectors is the parity of a hypergeometric overlap. */
-static long double dfr_hqc_p(int n, int w, int wr, int we) {
-  long double acc = -INFINITY;
-  for (int j = 1; j <= w && j <= wr; j += 2) {
-    if (wr - j > n - w)
-      continue;
-    acc = dfr_lse(acc, dfr_lbin(w, j) + dfr_lbin(n - w, wr - j) -
-                           dfr_lbin(n, wr));
-  }
-  long double po = acc == -INFINITY ? 0.0L : expl(acc);
-  long double pe = (long double)we / (long double)n;
-  return 0.5L * (1.0L - (1.0L - 2.0L * po) * (1.0L - 2.0L * po) *
-                            (1.0L - 2.0L * pe));
-}
-static long double dfr_parse_p(const char *s) {
-  if (!strncmp(s, "2^", 2))
-    return exp2l(strtold(s + 2, NULL));
-  return strtold(s, NULL);
+  free(bits); free(sent); free(decoded); free(ib); free(era); free(dec); free(ep);
 }
 
 /* ================= command line ================= */
 static void usage(void) {
   puts(
       "codes [options] [seed]\n"
-      "  --code bch|golay|goppa|alt|srivastava|gs|rm|hadamard|ldpc|rs|grs|rank|product|concat   "
-      "(default bch)\n"
-      "  --m m           field GF(2^m), m <= 12              (default per "
-      "code)\n"
+      "  --code bch|golay|goppa|alt|rm|hadamard|grs|rank|product|concat   (default bch)\n"
+      "  --m m           field GF(2^m), m <= 12              (default per code)\n"
       "  --poly 0x43     primitive polynomial of GF(2^m)     (default: "
       "standard)\n"
       "  --len n         code length (bch: also divisors of 2^m-1 => cyclic; "
-      "goppa/alt/srivastava/gs/rs/grs/rank)\n"
-      "  --k k           dimension (rs, grs, rank, concat outer code)\n"
-      "  --t t           correction capability (bch, goppa = deg g, alt; gs multiplicity)\n"
-      "  --s s           Srivastava/GS number of poles (default per code)\n"
-      "  --mu mu         original Srivastava multiplier exponent (default 0)\n"
-      "  --r r           Reed-Muller order: RM(r,m), length 2^m     (default "
-      "2)\n"
+      "goppa/alt/grs/rank)\n"
+      "  --k k           dimension (grs, rank, concat outer code)\n"
+      "  --t t           correction capability (bch, goppa = deg g, alt)\n"
+      "  --r r           Reed-Muller order: RM(r,m), length 2^m     (default 2)\n"
       "  --b b           first zero beta^b of the BCH code   (default 1)\n"
       "  --ext           golay: extended [24,12,8] code\n"
       "  --errors e      injected errors (bits / symbols / rank / total bits)\n"
-      "  --error-rate p  bit error fraction (0..1; compare/auto-same-rate only)\n"
-      "  --compare SPEC,...  benchmark explicit binary code specs at a target rate\n"
-      "  --auto-same-rate FAMILIES  search exact common rates (families: drm,rm,bch)\n"
-      "  --rate R            target rate k/n; --rate-tol X absolute tolerance (default 0.02)\n"
-      "  --seed N            reproducible benchmark seed (default 1)\n"
       "                  default: the guaranteed capability of the code\n"
-      "  --erasures s    injected erasures (bch, alternant/Srivastava, rs, grs)\n"
-      "  --input FILE    encode/decode data from a file (binary-code "
-      "families)\n"
+      "  --erasures s    injected erasures (bch, alt, grs)\n"
+      "  --input FILE    encode/decode data from a file (binary-code families)\n"
       "  --input-format binary|text   input format (default binary)\n"
       "  --output FILE   decoded output file\n"
       "  --output-format binary|text|screen   output format (default screen)\n"
       "  --no-errors     do not inject errors (file mode default)\n"
-      "  --mode demo|encode|noise|decode   (binary codes incl. ldpc; raw bytes)\n"
-      "        demo    (default) --input/--output round trip with injected errors\n"
-      "        encode  --input FILE --output CODED   file -> coded file (header stores the code)\n"
-      "        noise   --input CODED --output NOISY --errors N   flip N bits per block\n"
-      "        decode  --input CODED --output FILE   no code options needed (read from header)\n"
-      "        ('-' = stdin/stdout; exit status 2 if the CRC32 check fails)\n"
-      "  --dv dv --dc dc   ldpc: column/row weight (default 3, 6); --len n = block length (default 120)\n"
-      "  --ldpc-seed s   ldpc: seed of the parity-check matrix (default: drawn from the run seed)\n"
-      "  --ldpc-decoder sum|minsum   --ldpc-iters N (default 50)   --ldpc-norm x (min-sum, default 0.8)\n"
-      "  (ldpc: --t is only a nominal capability; use --errors to choose the test load)\n"
       "  --c1 spec --c2 spec   product code components (default bch:5:2 and "
       "c1)\n"
       "  --inner spec    concat: inner binary code             (default "
       "golay)\n"
-      "  --error-model uniform|hqc|andperm   concat noise model (default uniform)\n"
-      "  --noise-n N --omega W --omega-r WR --omega-e WE   HQC/AND-permutation parameters\n"
-      "        hqc: cyclic x*r2 XOR r1*y XOR e; andperm: pi1(x AND r1) XOR pi2(y AND r2) XOR e\n"
       "        specs:  bch:m:t[:n[:b]]  golay  golay24  goppa:m:t[:n]  "
-      "alt:m:n:t  srivastava:m:s[:n[:mu]]  gs:m:s:t[:n]  rm:r:m  drm:copies  had:m  ldpc:n:dv:dc[:t[:seed]]\n"
-      "  -eea            alternant/Srivastava: extended-Euclid decoder (no erasures)\n"
-      "  (default alternant/Srivastava decoder: Berlekamp-Massey)\n"
+      "alt:m:n:t  rm:r:m  had:m\n"
       "  --iters N       product: maximal row/column sweeps  (default 8)\n"
       "  -fht            RM(1,m): ML decoding by the fast Walsh-Hadamard "
       "transform\n"
-      "  -ecp            rs/grs: decode with an independent ECP construction\n"
-      "  -shuffle        rs/grs: random order of evaluation points\n"
-      "  -random-v       grs: explicit random-multiplier flag (GRS already defaults to it)\n"
+      "  -shuffle        grs: random order of the evaluation points\n"
+      "  -random-v       grs: random column multipliers (true GRS, not RS)\n"
       "  -n N            N random trials (summary only)       -v  every trial\n"
-      "  --dfr           decoding failure probability on a binary symmetric channel\n"
-      "                  (bch/alt/goppa/srivastava/gs/golay/rs/grs exact; rm/hadamard/ldpc\n"
-      "                  and the inner code of concat: Monte Carlo per error weight)\n"
-      "  --ber p         bit flip probability, e.g. 0.3 or 2^-8   (with --dfr)\n"
-      "  --hqc n:w:wr:we noise of HQC (x*r2 - r1*y + e) as a BSC, coordinate-independent model\n"
-      "  --dfr-trials N  Monte Carlo trials per error weight (first pass, default 1000)\n"
-      "  --dfr-prec x    refine until the bracket is within x of the estimate (default 0.3)\n"
-      "  --dfr-max N     at most N trials at one weight (default 200000)\n"
-      "  --dfr-sim N     cross-check by N end-to-end simulations (bch..., concat)\n"
-      "  --dfr-outer n:D concat: outer code of length n correcting 2E+S <= D (e.g. an AG\n"
-      "                  outer code: D = d-1); replaces the built-in RS outer code\n"
       "  -show-values    print vectors / error values\n"
       "  -list           only list the code parameters and exit\n"
       "examples:\n"
@@ -12957,206 +9851,14 @@ static void usage(void) {
       "  codes --code rm --r 2 --m 6 --errors 7 -n 200\n"
       "  codes --code golay --ext --errors 3 -n 1000\n"
       "  codes --code goppa --m 8 --t 10 --errors 10 -n 20\n"
-      "  codes --code srivastava --m 6 --s 9 --errors 4 -eea\n"
-      "  codes --code gs --m 8 --s 4 --t 3 --errors 6 -n 100\n"
-      "  codes --code rs  --m 8 --len 255 --k 223 --errors 10 --erasures 12\n"
       "  codes --code grs --m 8 --len 255 --k 223 --errors 10 --erasures 12\n"
       "  codes --code rank --m 8 --len 8 --k 4 --errors 2\n"
-      "  codes --code ldpc --len 1200 --dv 3 --dc 6 --errors 30 -n 50\n"
-      "  codes --code ldpc --len 1200 --mode encode --input a.bin --output a.enc\n"
-      "  codes --mode noise  --input a.enc --output a.noisy --errors 10\n"
-      "  codes --mode decode --input a.noisy --output a.out\n"
-      "  codes --code goppa --m 8 --t 10 --mode encode --input a.bin --output a.enc\n"
       "  codes --code product --c1 bch:5:2 --c2 golay --errors 8\n"
       "  codes --code concat --m 12 --len 100 --k 60 --inner golay --errors "
       "100");
 }
 static int flag(const char *a, const char *name) {
-  return a[0] == '-' &&
-         (!strcmp(a + 1, name) || (a[1] == '-' && !strcmp(a + 2, name)));
-}
-
-/* ================= coded-file container: --mode encode | noise | decode =====
- * File layout (little endian):
- *    0  4  magic "UCOD"          4  1  version (=1)        5  3  reserved
- *    8 16  code name (bch, goppa, ldpc, ...)
- *   24 64  16 x u32: m poly len k t s mu b r ext dv dc ldpc_seed seed n kdim
- *   88  8  original byte length                96  4  CRC32 of original data
- *  100  4  fingerprint of the code (CRC32 of 3 test codewords)
- *  104  -  blocks: n bits each (MSB first), padded to a whole byte
- * Everything needed to rebuild the code is stored, so decode needs no code
- * options.  The fingerprint detects a rebuilt code that differs from the
- * one used for encoding. */
-#define UC_HDR 104
-enum { UC_M, UC_POLY, UC_LEN, UC_K, UC_T, UC_S, UC_MU, UC_B, UC_R, UC_EXT,
-       UC_DV, UC_DC, UC_LSEED, UC_SEED, UC_N, UC_KDIM, UC_NF };
-typedef struct {
-  char code[16];
-  uint32_t f[UC_NF];
-  uint64_t orig_len;
-  uint32_t crc, fp;
-} UcHdr;
-
-static void uc_put32(uint8_t *p, uint32_t v) { for (int i = 0; i < 4; ++i) p[i] = (uint8_t)(v >> (8 * i)); }
-static void uc_put64(uint8_t *p, uint64_t v) { for (int i = 0; i < 8; ++i) p[i] = (uint8_t)(v >> (8 * i)); }
-static uint32_t uc_get32(const uint8_t *p) { uint32_t v = 0; for (int i = 3; i >= 0; --i) v = (v << 8) | p[i]; return v; }
-static uint64_t uc_get64(const uint8_t *p) { uint64_t v = 0; for (int i = 7; i >= 0; --i) v = (v << 8) | p[i]; return v; }
-static uint32_t uc_crc_upd(uint32_t c, const uint8_t *p, size_t len) {
-  for (size_t i = 0; i < len; ++i) {
-    c ^= p[i];
-    for (int b = 0; b < 8; ++b) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
-  }
-  return c;
-}
-static uint32_t uc_crc32(const uint8_t *p, size_t len) { return ~uc_crc_upd(0xFFFFFFFFu, p, len); }
-
-static uint8_t *uc_read_file(const char *path, size_t *len) {
-  FILE *in = !strcmp(path, "-") ? stdin : fopen(path, "rb");
-  if (!in) die("cannot open input '%s': %s", path, strerror(errno));
-  size_t cap = 1 << 16, n = 0;
-  uint8_t *buf = malloc(cap);
-  if (!buf) die("out of memory reading input");
-  for (;;) {
-    if (n == cap) {
-      cap *= 2;
-      uint8_t *t = realloc(buf, cap);
-      if (!t) die("out of memory reading input");
-      buf = t;
-    }
-    size_t got = fread(buf + n, 1, cap - n, in);
-    n += got;
-    if (got == 0) break;
-  }
-  if (ferror(in)) die("error reading input '%s'", path);
-  if (in != stdin) fclose(in);
-  *len = n;
-  return buf;
-}
-static void uc_write_file(const char *path, const uint8_t *d, size_t len) {
-  FILE *fp = !strcmp(path, "-") ? stdout : fopen(path, "wb");
-  if (!fp) die("cannot open output '%s': %s", path, strerror(errno));
-  if (len && fwrite(d, 1, len, fp) != len) die("error writing output '%s'", path);
-  if (fp == stdout) fflush(stdout);
-  else if (fclose(fp)) die("error closing output '%s'", path);
-}
-static void uc_hdr_write(uint8_t *p, const UcHdr *h) {
-  memset(p, 0, UC_HDR);
-  memcpy(p, "UCOD", 4);
-  p[4] = 1;
-  memcpy(p + 8, h->code, 16);
-  for (int i = 0; i < UC_NF; ++i) uc_put32(p + 24 + 4 * i, h->f[i]);
-  uc_put64(p + 88, h->orig_len);
-  uc_put32(p + 96, h->crc);
-  uc_put32(p + 100, h->fp);
-}
-static void uc_hdr_parse(const uint8_t *p, size_t size, UcHdr *h) {
-  if (size < UC_HDR || memcmp(p, "UCOD", 4) || p[4] != 1)
-    die("not a coded file produced by --mode encode (bad magic/version)");
-  memcpy(h->code, p + 8, 16);
-  h->code[15] = 0;
-  for (int i = 0; i < UC_NF; ++i) h->f[i] = uc_get32(p + 24 + 4 * i);
-  h->orig_len = uc_get64(p + 88);
-  h->crc = uc_get32(p + 96);
-  h->fp = uc_get32(p + 100);
-  if (h->f[UC_N] == 0 || h->f[UC_N] > (1u << 24) || h->f[UC_KDIM] == 0 ||
-      h->f[UC_KDIM] > h->f[UC_N] || h->orig_len > SIZE_MAX / 8)
-    die("corrupt header in coded file");
-}
-static int uc_block_bytes(int n) { return (n + 7) / 8; }
-static int uc_getbit(const uint8_t *d, size_t i) { return (d[i >> 3] >> (7 - (i & 7))) & 1; }
-
-static uint32_t uc_fingerprint(const BinCode *B) {
-  uint64_t st = 0x5DEECE66DULL;
-  uint8_t *msg = malloc((size_t)B->k), *cw = malloc((size_t)B->n);
-  if (!msg || !cw) die("out of memory");
-  uint32_t c = 0xFFFFFFFFu;
-  for (int r = 0; r < 3; ++r) {
-    for (int j = 0; j < B->k; ++j) msg[j] = (uint8_t)(ldpc_next(&st) & 1);
-    bc_encode(B, msg, cw);
-    c = uc_crc_upd(c, cw, (size_t)B->n);
-  }
-  free(msg); free(cw);
-  return ~c;
-}
-
-static int uc_encode_file(const BinCode *B, UcHdr *h, const char *inpath, const char *outpath) {
-  size_t len = 0;
-  uint8_t *data = uc_read_file(inpath, &len);
-  int n = B->n, k = B->k, bpb = uc_block_bytes(n);
-  size_t nbits = len * 8, blocks = (nbits + (size_t)k - 1) / (size_t)k;
-  if (len > SIZE_MAX / 8 || blocks > (SIZE_MAX - UC_HDR) / (size_t)bpb) die("input too large");
-  h->f[UC_N] = (uint32_t)n; h->f[UC_KDIM] = (uint32_t)k;
-  h->orig_len = len; h->crc = uc_crc32(data, len); h->fp = uc_fingerprint(B);
-  size_t outlen = UC_HDR + blocks * (size_t)bpb;
-  uint8_t *out = calloc(outlen, 1), *msg = malloc((size_t)k), *cw = malloc((size_t)n);
-  if (!out || !msg || !cw) die("out of memory");
-  uc_hdr_write(out, h);
-  for (size_t b = 0; b < blocks; ++b) {
-    size_t off = b * (size_t)k;
-    for (int j = 0; j < k; ++j) msg[j] = off + (size_t)j < nbits ? (uint8_t)uc_getbit(data, off + (size_t)j) : 0;
-    bc_encode(B, msg, cw);
-    uint8_t *dst = out + UC_HDR + b * (size_t)bpb;
-    for (int i = 0; i < n; ++i) if (cw[i]) dst[i >> 3] |= (uint8_t)(1u << (7 - (i & 7)));
-  }
-  uc_write_file(outpath, out, outlen);
-  fprintf(stderr, "# encoded %zu bytes -> %zu bytes: %s, blocks=%zu, rate=%.4f\n",
-          len, outlen, B->name, blocks, (double)k / (double)n);
-  free(data); free(out); free(msg); free(cw);
-  return 0;
-}
-
-static int uc_noise_file(uint8_t *buf, size_t size, const char *outpath, int nerr) {
-  UcHdr h;
-  uc_hdr_parse(buf, size, &h);
-  int n = (int)h.f[UC_N], bpb = uc_block_bytes(n);
-  if (nerr > n) die("--errors must not exceed code length n=%d", n);
-  if ((size - UC_HDR) % (size_t)bpb) die("coded file size is inconsistent with its header");
-  size_t blocks = (size - UC_HDR) / (size_t)bpb;
-  int *ep = malloc(sizeof(int) * (size_t)(nerr + 1));
-  if (!ep) die("out of memory");
-  for (size_t b = 0; b < blocks; ++b) {
-    uint8_t *p = buf + UC_HDR + b * (size_t)bpb;
-    pick(n, nerr, ep, NULL);
-    for (int e = 0; e < nerr; ++e) p[ep[e] >> 3] ^= (uint8_t)(1u << (7 - (ep[e] & 7)));
-  }
-  uc_write_file(outpath, buf, size);
-  fprintf(stderr, "# noise: flipped %d bit(s) in each of %zu block(s) (n=%d)\n", nerr, blocks, n);
-  free(ep);
-  return 0;
-}
-
-static int uc_decode_file(const BinCode *B, const UcHdr *h, const uint8_t *buf, size_t size,
-                          const char *outpath, int verbose) {
-  int n = B->n, k = B->k, bpb = uc_block_bytes(n);
-  if ((uint32_t)n != h->f[UC_N] || (uint32_t)k != h->f[UC_KDIM] || uc_fingerprint(B) != h->fp)
-    die("the code rebuilt from the header differs from the one used for encoding "
-        "(different program version?)");
-  size_t len = (size_t)h->orig_len, nbits = len * 8;
-  size_t blocks = (nbits + (size_t)k - 1) / (size_t)k;
-  if (blocks > (SIZE_MAX - UC_HDR) / (size_t)bpb || size != UC_HDR + blocks * (size_t)bpb)
-    die("coded file is truncated or has an inconsistent size");
-  uint8_t *out = calloc(len ? len : 1, 1), *rv = malloc((size_t)n), *cw = malloc((size_t)n);
-  if (!out || !rv || !cw) die("out of memory");
-  size_t failed = 0;
-  double t0 = now();
-  for (size_t b = 0; b < blocks; ++b) {
-    const uint8_t *src = buf + UC_HDR + b * (size_t)bpb;
-    for (int i = 0; i < n; ++i) rv[i] = (uint8_t)((src[i >> 3] >> (7 - (i & 7))) & 1);
-    int res = bc_decode(B, rv, NULL, cw);
-    if (res < 0) { ++failed; if (verbose) fprintf(stderr, "# block %zu/%zu: decoding failure detected\n", b + 1, blocks); }
-    size_t off = b * (size_t)k;
-    for (int j = 0; j < k && off + (size_t)j < nbits; ++j)
-      if (cw[B->info[j]]) out[(off + (size_t)j) >> 3] |= (uint8_t)(1u << (7 - ((off + (size_t)j) & 7)));
-  }
-  double dt = now() - t0;
-  int crc_ok = uc_crc32(out, len) == h->crc;
-  uc_write_file(outpath, out, len);
-  fprintf(stderr, "# decoded %zu block(s): %s, %zu detected failure(s), %.6f s\n",
-          blocks, B->name, failed, dt);
-  fprintf(stderr, "# CRC32 check: %s\n",
-          crc_ok ? "OK (data matches the original)" : "MISMATCH (uncorrectable errors)");
-  free(out); free(rv); free(cw);
-  return (crc_ok && !failed) ? 0 : 2;
+  return a[0] == '-' && (!strcmp(a + 1, name) || (a[1] == '-' && !strcmp(a + 2, name)));
 }
 
 int codes_run(int argc, char **argv) {
@@ -13164,26 +9866,10 @@ int codes_run(int argc, char **argv) {
   const char *input_path = NULL, *output_path = NULL;
   const char *input_format = "binary", *output_format = "screen";
   int no_errors = 0;
-  int m = 0, len = -1, k = -1, t = -1, sparam = -1, mu = 0, b = 1,
-      nerr = -1, nera = 0, trials = 1, verbose = 0, showv = 0,
-      only_list = 0, iters = 8, ext = 0, shuffle = 0, randv = 0,
-      rmr = 2, use_ecp = 0, dv = 3, dc = 6;
-  const char *mode = "demo";
-  int dfr = 0, dfr_trials = 1000;
-  long dfr_sim = 0;
-  const char *ber_s = NULL, *hqc_s = NULL, *dfr_outer_s = NULL;
-  const char *compare_s = NULL, *auto_same_rate_s = NULL;
-  double compare_rate = -1.0, compare_tol = 0.02, error_rate = -1.0;
-  int errors_explicit = 0, error_rate_set = 0;
-  const char *error_model = "uniform";
-  int noise_n = 0, omega = -1, omega_r = -1, omega_e = -1;
-  unsigned compare_seed = 1;
-  long double dfr_p = 0.0L;
-  unsigned poly = 0, seed = 1, ldpc_seed = 0;
-  UcHdr uh;
-  uint8_t *uc_buf = NULL;
-  size_t uc_size = 0;
-  memset(&uh, 0, sizeof uh);
+  int m = 0, len = -1, k = -1, t = -1, b = 1, nerr = -1, nera = 0, trials = 1,
+      verbose = 0, showv = 0, only_list = 0, iters = 8, ext = 0, shuffle = 0,
+      randv = 0, rmr = 2;
+  unsigned poly = 0, seed = 1;
   for (int i = 1; i < argc; ++i) {
     if (!strcmp(argv[i], "--code") && i + 1 < argc)
       code = argv[++i];
@@ -13197,60 +9883,13 @@ int codes_run(int argc, char **argv) {
       k = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--t") && i + 1 < argc)
       t = atoi(argv[++i]);
-    else if (!strcmp(argv[i], "--s") && i + 1 < argc)
-      sparam = atoi(argv[++i]);
-    else if (!strcmp(argv[i], "--mu") && i + 1 < argc)
-      mu = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--r") && i + 1 < argc)
       rmr = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--b") && i + 1 < argc)
       b = atoi(argv[++i]);
-    else if (!strcmp(argv[i], "--errors") && i + 1 < argc) {
+    else if (!strcmp(argv[i], "--errors") && i + 1 < argc)
       nerr = atoi(argv[++i]);
-      errors_explicit = 1;
-    } else if (!strcmp(argv[i], "--error-rate") && i + 1 < argc) {
-      error_rate = strtod(argv[++i], NULL);
-      error_rate_set = 1;
-    } else if (!strcmp(argv[i], "--error-model") && i + 1 < argc)
-      error_model = argv[++i];
-    else if (!strcmp(argv[i], "--noise-n") && i + 1 < argc)
-      noise_n = atoi(argv[++i]);
-    else if (!strcmp(argv[i], "--omega") && i + 1 < argc)
-      omega = atoi(argv[++i]);
-    else if (!strcmp(argv[i], "--omega-r") && i + 1 < argc)
-      omega_r = atoi(argv[++i]);
-    else if (!strcmp(argv[i], "--omega-e") && i + 1 < argc)
-      omega_e = atoi(argv[++i]);
-    else if (!strcmp(argv[i], "--compare") && i + 1 < argc)
-      compare_s = argv[++i];
-    else if (!strcmp(argv[i], "--auto-same-rate") && i + 1 < argc)
-      auto_same_rate_s = argv[++i];
-    else if (!strcmp(argv[i], "--rate") && i + 1 < argc)
-      compare_rate = atof(argv[++i]);
-    else if (!strcmp(argv[i], "--rate-tol") && i + 1 < argc)
-      compare_tol = atof(argv[++i]);
-    else if (!strcmp(argv[i], "--seed") && i + 1 < argc) {
-      compare_seed = (unsigned)strtoul(argv[++i], NULL, 10);
-      seed = compare_seed;
-    }
-    else if (!strcmp(argv[i], "--mode") && i + 1 < argc)
-      mode = argv[++i];
-    else if (!strcmp(argv[i], "--dv") && i + 1 < argc)
-      dv = atoi(argv[++i]);
-    else if (!strcmp(argv[i], "--dc") && i + 1 < argc)
-      dc = atoi(argv[++i]);
-    else if (!strcmp(argv[i], "--ldpc-seed") && i + 1 < argc)
-      ldpc_seed = (unsigned)strtoul(argv[++i], NULL, 10);
-    else if (!strcmp(argv[i], "--ldpc-iters") && i + 1 < argc)
-      g_ldpc_iters = atoi(argv[++i]);
-    else if (!strcmp(argv[i], "--ldpc-norm") && i + 1 < argc)
-      g_ldpc_norm = strtod(argv[++i], NULL);
-    else if (!strcmp(argv[i], "--ldpc-decoder") && i + 1 < argc) {
-      const char *v = argv[++i];
-      if (!strcmp(v, "minsum")) g_ldpc_minsum = 1;
-      else if (!strcmp(v, "sum")) g_ldpc_minsum = 0;
-      else die("--ldpc-decoder must be sum or minsum");
-    } else if (!strcmp(argv[i], "--input") && i + 1 < argc)
+    else if (!strcmp(argv[i], "--input") && i + 1 < argc)
       input_path = argv[++i];
     else if (!strcmp(argv[i], "--output") && i + 1 < argc)
       output_path = argv[++i];
@@ -13261,8 +9900,8 @@ int codes_run(int argc, char **argv) {
     else if (!strcmp(argv[i], "--no-errors")) {
       no_errors = 1;
       nerr = 0;
-      errors_explicit = 1;
-    } else if (!strcmp(argv[i], "--erasures") && i + 1 < argc)
+    }
+    else if (!strcmp(argv[i], "--erasures") && i + 1 < argc)
       nera = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--c1") && i + 1 < argc)
       c1 = argv[++i];
@@ -13274,22 +9913,6 @@ int codes_run(int argc, char **argv) {
       iters = atoi(argv[++i]);
     else if (!strcmp(argv[i], "-n") && i + 1 < argc)
       trials = atoi(argv[++i]);
-    else if (flag(argv[i], "dfr"))
-      dfr = 1;
-    else if (!strcmp(argv[i], "--ber") && i + 1 < argc)
-      ber_s = argv[++i];
-    else if (!strcmp(argv[i], "--hqc") && i + 1 < argc)
-      hqc_s = argv[++i];
-    else if (!strcmp(argv[i], "--dfr-trials") && i + 1 < argc)
-      dfr_trials = atoi(argv[++i]);
-    else if (!strcmp(argv[i], "--dfr-sim") && i + 1 < argc)
-      dfr_sim = atol(argv[++i]);
-    else if (!strcmp(argv[i], "--dfr-prec") && i + 1 < argc)
-      g_dfr_prec = atof(argv[++i]);
-    else if (!strcmp(argv[i], "--dfr-max") && i + 1 < argc)
-      g_dfr_max = atol(argv[++i]);
-    else if (!strcmp(argv[i], "--dfr-outer") && i + 1 < argc)
-      dfr_outer_s = argv[++i];
     else if (flag(argv[i], "fht"))
       g_fht = 1;
     else if (flag(argv[i], "ext"))
@@ -13298,12 +9921,6 @@ int codes_run(int argc, char **argv) {
       shuffle = 1;
     else if (flag(argv[i], "random-v"))
       randv = 1;
-    else if (flag(argv[i], "ecp"))
-      use_ecp = 1;
-    else if (flag(argv[i], "eea"))
-      g_alt_eea = 1;
-    else if (flag(argv[i], "bm"))
-      g_alt_eea = 0;
     else if (flag(argv[i], "v"))
       verbose = 1;
     else if (flag(argv[i], "show-values"))
@@ -13321,92 +9938,13 @@ int codes_run(int argc, char **argv) {
   }
   if (trials < 1)
     trials = 1;
-  if (error_rate_set && (!isfinite(error_rate) || error_rate < 0.0 || error_rate > 1.0))
-    die("--error-rate must be between 0 and 1");
-  if (error_rate_set && errors_explicit)
-    die("use either --errors or --error-rate, not both");
-  if (dfr) {
-    if (dfr_trials < 1)
-      die("--dfr-trials must be >= 1");
-    if (g_dfr_max < dfr_trials)
-      g_dfr_max = dfr_trials;
-    if (!(g_dfr_prec > 0.0))
-      die("--dfr-prec must be > 0");
-    if (hqc_s) {
-      int hn, hw, hwr, hwe;
-      if (sscanf(hqc_s, "%d:%d:%d:%d", &hn, &hw, &hwr, &hwe) != 4 || hn < 2 ||
-          hw < 1 || hwr < 1 || hwe < 0 || hw > hn || hwr > hn || hwe > hn)
-        die("--hqc needs n:w:wr:we, e.g. 17669:66:75:75");
-      dfr_p = dfr_hqc_p(hn, hw, hwr, hwe);
-      printf("# HQC noise model (coordinate-independent): n=%d w=%d wr=%d we=%d "
-             "-> BSC p = %.6Lf\n",
-             hn, hw, hwr, hwe, dfr_p);
-    } else if (ber_s) {
-      dfr_p = dfr_parse_p(ber_s);
-    } else
-      die("--dfr needs --ber p (or --hqc n:w:wr:we)");
-    if (!(dfr_p > 0.0L && dfr_p < 1.0L))
-      die("the bit flip probability must satisfy 0 < p < 1");
-    if (!strcmp(mode, "demo") == 0 || input_path || output_path)
-      die("--dfr cannot be combined with --mode / --input / --output");
-    if (!strcmp(code, "product") || !strcmp(code, "rank"))
-      die("--dfr is not available for code '%s' yet", code);
-  }
-  if (g_ldpc_iters < 1 || g_ldpc_norm <= 0.0 || g_ldpc_norm > 1.0)
-    die("invalid --ldpc-iters / --ldpc-norm");
-  int is_enc = !strcmp(mode, "encode"), is_dec = !strcmp(mode, "decode"),
-      is_noise = !strcmp(mode, "noise");
-  if (!is_enc && !is_dec && !is_noise && strcmp(mode, "demo"))
-    die("--mode must be demo, encode, decode or noise");
-  int codec = is_enc || is_dec || is_noise;
-  if (codec && !input_path) die("--mode %s needs --input FILE ('-' = stdin)", mode);
-  if (codec && !output_path) die("--mode %s needs --output FILE ('-' = stdout)", mode);
-  if (is_dec) {
-    /* the header carries every construction parameter: restore them first */
-    uc_buf = uc_read_file(input_path, &uc_size);
-    uc_hdr_parse(uc_buf, uc_size, &uh);
-    code = uh.code;
-    m = (int)uh.f[UC_M]; poly = uh.f[UC_POLY]; len = (int)uh.f[UC_LEN];
-    k = (int)uh.f[UC_K]; t = (int)uh.f[UC_T]; sparam = (int)uh.f[UC_S];
-    mu = (int)uh.f[UC_MU]; b = (int)uh.f[UC_B]; rmr = (int)uh.f[UC_R];
-    ext = (int)uh.f[UC_EXT]; dv = (int)uh.f[UC_DV]; dc = (int)uh.f[UC_DC];
-    ldpc_seed = uh.f[UC_LSEED]; seed = uh.f[UC_SEED];
-  }
   rng_s ^= (uint64_t)seed * 0x9E3779B97F4A7C15ULL;
-  concat_noise_rng = 0xD1B54A32D192ED03ULL ^
-                     ((uint64_t)seed * 0x9E3779B97F4A7C15ULL);
-  if (concat_noise_rng == 0) concat_noise_rng = 0xD1B54A32D192ED03ULL;
   for (int i = 0; i < 8; ++i)
     (void)rnd();
-  if (auto_same_rate_s) {
-    if (compare_s) die("--auto-same-rate cannot be combined with --compare");
-    if (input_path || output_path || strcmp(mode, "demo") || nera || dfr)
-      die("--auto-same-rate cannot be combined with file mode, --erasures or --dfr");
-    if (compare_rate > 0.0 && (compare_tol < 0.0 || compare_tol > 1.0))
-      die("--rate-tol must be between 0 and 1");
-    return auto_same_rate(auto_same_rate_s, compare_rate, compare_tol, trials,
-                          nerr, error_rate, compare_seed, poly);
-  }
-  if (compare_s) {
-    if (compare_rate <= 0.0)
-      die("--compare requires --rate R");
-    if (input_path || output_path || strcmp(mode, "demo") || nera || dfr)
-      die("--compare cannot be combined with file mode, --erasures or --dfr");
-    return benchmark_rate(compare_s, compare_rate, compare_tol, trials,
-                          nerr, error_rate, compare_seed, poly);
-  }
-  if (error_rate >= 0.0)
-    die("--error-rate is currently supported only with --compare or --auto-same-rate");
-  if (is_noise) {
-    if (nerr < 0) die("--mode noise needs --errors N (bit flips per block)");
-    uc_buf = uc_read_file(input_path, &uc_size);
-    return uc_noise_file(uc_buf, uc_size, output_path, nerr);
-  }
 
   if (!strcmp(code, "bch") || !strcmp(code, "alt") || !strcmp(code, "goppa") ||
-      !strcmp(code, "srivastava") || !strcmp(code, "gs") ||
-      !strcmp(code, "golay") || !strcmp(code, "rm") ||
-      !strcmp(code, "hadamard") || !strcmp(code, "ldpc")) {
+      !strcmp(code, "golay") ||
+      !strcmp(code, "rm") || !strcmp(code, "hadamard")) {
     BinCode *B;
     char spec[64];
     if (!strcmp(code, "golay"))
@@ -13415,116 +9953,59 @@ int codes_run(int argc, char **argv) {
       B = bc_had(m ? m : 6);
     else if (!strcmp(code, "rm"))
       B = bc_rm(rmr, m ? m : 5);
-    else if (!strcmp(code, "ldpc")) {
-      if (!ldpc_seed) ldpc_seed = (unsigned)(rnd() >> 16) | 1u;
-      B = bc_ldpc(len > 0 ? len : 120, dv, dc, t > 0 ? t : 2, ldpc_seed);
-    }
-    else if (!strcmp(code, "srivastava") || !strcmp(code, "gs")) {
-      int mm = m ? m : (!strcmp(code, "srivastava") ? 6 : 8);
-      int ss = sparam > 0 ? sparam : (!strcmp(code, "srivastava") ? 8 : 3);
-      if (!strcmp(code, "srivastava")) {
-        AltCode *A=make_srivastava(mm,poly,ss,1,len>0?len:0,mu,1);
-        int rr=ss;
-        char nm[128];
-        snprintf(nm,sizeof nm,"Srivastava[%d,%d,>=%d] GF(2^%d) s=%d mu=%d",
-                 A->n,A->k,rr+1,mm,ss,mu);
-        B=bc_from_alt(A,nm,rr/2); B->dmin=rr+1;
-      } else {
-        int mult=t>0?t:2;
-        AltCode *A=make_srivastava(mm,poly,ss,mult,len>0?len:0,0,0);
-        int rr=ss*mult;
-        char nm[128];
-        snprintf(nm,sizeof nm,"GS[%d,%d,>=%d] GF(2^%d) s=%d t=%d",
-                 A->n,A->k,rr+1,mm,ss,mult);
-        B=bc_from_alt(A,nm,rr/2); B->dmin=rr+1;
-      }
-    } else {
+    else {
       int mm = m ? m : (!strcmp(code, "goppa") ? 8 : 6);
       int tt = t > 0 ? t : (!strcmp(code, "goppa") ? 10 : 3);
       if (!strcmp(code, "bch"))
-        snprintf(spec, sizeof spec, "bch:%d:%d:%d:%d", mm, tt,
-                 len > 0 ? len : 0, b);
+        snprintf(spec, sizeof spec, "bch:%d:%d:%d:%d", mm, tt, len > 0 ? len : 0, b);
       else if (!strcmp(code, "goppa"))
-        snprintf(spec, sizeof spec, "goppa:%d:%d:%d", mm, tt,
-                 len > 0 ? len : 0);
+        snprintf(spec, sizeof spec, "goppa:%d:%d:%d", mm, tt, len > 0 ? len : 0);
       else
-        snprintf(spec, sizeof spec, "alt:%d:%d:%d", mm,
-                 len > 0 ? len : (1 << mm) - 1, tt);
+        snprintf(spec, sizeof spec, "alt:%d:%d:%d", mm, len > 0 ? len : (1 << mm) - 1, tt);
       B = bc_parse(spec, poly);
     }
     if (nerr < 0 && !input_path)
       nerr = B->t;
-    if (input_path || codec)
-      fprintf(stderr, "# code: %s, dimension k=%d, corrects t=%d errors%s\n",
-              B->name, B->k, B->t,
-              B->kind == BC_ALT ? " (+ erasures: 2e+s <= r)" : "");
+    if (input_path)
+      fprintf(stderr, "# code: %s, dimension k=%d, corrects t=%d errors%s\n", B->name,
+              B->k, B->t, B->kind == BC_ALT ? " (+ erasures: 2e+s <= 2t)" : "");
     else
       printf("# code: %s, dimension k=%d, corrects t=%d errors%s\n", B->name,
-             B->k, B->t, B->kind == BC_ALT ? " (+ erasures: 2e+s <= r)" : "");
+             B->k, B->t, B->kind == BC_ALT ? " (+ erasures: 2e+s <= 2t)" : "");
     if (only_list)
       return 0;
-    if (dfr) {
-      dfr_bincode(B, dfr_p, dfr_trials, dfr_sim, verbose);
-      return 0;
-    }
-    if (is_enc) {
-      snprintf(uh.code, sizeof uh.code, "%s", code);
-      uh.f[UC_M] = (uint32_t)m; uh.f[UC_POLY] = poly; uh.f[UC_LEN] = (uint32_t)len;
-      uh.f[UC_K] = (uint32_t)k; uh.f[UC_T] = (uint32_t)t; uh.f[UC_S] = (uint32_t)sparam;
-      uh.f[UC_MU] = (uint32_t)mu; uh.f[UC_B] = (uint32_t)b; uh.f[UC_R] = (uint32_t)rmr;
-      uh.f[UC_EXT] = (uint32_t)ext; uh.f[UC_DV] = (uint32_t)dv; uh.f[UC_DC] = (uint32_t)dc;
-      uh.f[UC_LSEED] = ldpc_seed; uh.f[UC_SEED] = seed;
-      return uc_encode_file(B, &uh, input_path, output_path);
-    }
-    if (is_dec)
-      return uc_decode_file(B, &uh, uc_buf, uc_size, output_path, verbose);
     if (input_path) {
-      if (nera)
-        die("--erasures is not available in file mode yet");
-      if (trials != 1)
-        die("-n cannot be combined with --input");
+      if (nera) die("--erasures is not available in file mode yet");
+      if (trials != 1) die("-n cannot be combined with --input");
       if (!strcmp(output_format, "screen") && output_path)
         die("--output cannot be used with --output-format screen");
       if (strcmp(output_format, "screen") && !output_path)
         die("--output FILE is required for binary/text output");
-      if (!no_errors && nerr < 0)
-        nerr = 0;
-      run_bincode_file(B, input_path, output_path, input_format, output_format,
-                       nerr, verbose);
+      if (!no_errors && nerr < 0) nerr = 0;
+      run_bincode_file(B, input_path, output_path, input_format,
+                       output_format, nerr, verbose);
       return 0;
     }
-    if (input_path || output_path)
-      die("file mode currently supports binary code families only");
+    if (input_path || output_path) die("file mode currently supports binary code families only");
     run_bincode(B, trials, nerr, nera, verbose, showv);
     return 0;
   }
   if (input_path || output_path || strcmp(input_format, "binary") ||
       strcmp(output_format, "screen"))
-    die("file mode and --mode encode/decode/noise are implemented for "
-        "bch/golay/goppa/alt/srivastava/gs/rm/hadamard/ldpc");
-  if (!strcmp(code, "rs") || !strcmp(code, "grs")) {
+    die("file mode is currently implemented for bch/golay/goppa/alt/rm/hadamard");
+  if (!strcmp(code, "grs")) {
     int mm = m ? m : 8;
-    if (!strcmp(code, "rs") && randv)
-      die("-random-v cannot be used with --code rs; use --code grs");
     GF *F = gf_new(mm, poly);
-    int n = len > 0 ? len : F->ord, kk = k > 0        ? k
-                                         : n - 32 > 0 ? n - 32
-                                                      : n / 2;
-    int use_randv = !strcmp(code, "grs") || randv;
-    GRS *G = grs_new(F, n, kk, shuffle, use_randv);
+    int n = len > 0 ? len : F->ord, kk = k > 0 ? k : n - 32 > 0 ? n - 32 : n / 2;
+    GRS *G = grs_new(F, n, kk, shuffle, randv);
     if (nerr < 0)
       nerr = (n - kk) / 2;
-    if (use_ecp) printf("# decoder: ECP (A=RS(t+1), B=GRS(t) with dual multipliers)\n");
     printf("# code: %s [%d,%d,%d] over GF(2^%d), corrects e errors + s "
            "erasures with 2e+s <= %d\n",
-           use_randv ? "GRS" : "RS", n, kk, n - kk + 1, mm, n - kk);
+           randv ? "GRS" : "RS", n, kk, n - kk + 1, mm, n - kk);
     if (only_list)
       return 0;
-    if (dfr) {
-      dfr_grs(n, kk, mm, dfr_p, dfr_sim);
-      return 0;
-    }
-    run_grs(G, trials, nerr, nera, verbose, showv, use_ecp);
+    run_grs(G, trials, nerr, nera, verbose, showv);
     return 0;
   }
   if (!strcmp(code, "rank")) {
@@ -13545,12 +10026,11 @@ int codes_run(int argc, char **argv) {
   if (!strcmp(code, "product")) {
     BinCode *A = bc_parse(c1, poly), *B2c = bc_parse(c2 ? c2 : c1, poly);
     if (nerr < 0)
-      nerr =
-          (A->dmin * B2c->dmin - 1) / 2 < 8 ? (A->dmin * B2c->dmin - 1) / 2 : 8;
+      nerr = (A->dmin * B2c->dmin - 1) / 2 < 8 ? (A->dmin * B2c->dmin - 1) / 2 : 8;
     printf("# product code: C1 = %s (rows)  x  C2 = %s (columns)\n", A->name,
            B2c->name);
     printf("# length %d x %d = %d, dimension %d x %d = %d, d >= %d, "
-           "code-theoretic unique-decoding radius %d\n",
+           "guaranteed ML radius %d\n",
            B2c->n, A->n, A->n * B2c->n, B2c->k, A->k, A->k * B2c->k,
            A->dmin * B2c->dmin, (A->dmin * B2c->dmin - 1) / 2);
     if (only_list)
@@ -13563,17 +10043,6 @@ int codes_run(int argc, char **argv) {
     GF *F = gf_new(mm, poly);
     BinCode *In = bc_parse(inner, poly);
     int no = len > 0 ? len : 100, ko = k > 0 ? k : no * 3 / 5;
-    if (dfr && dfr_outer_s) {
-      int on = 0, oD = 0;
-      if (sscanf(dfr_outer_s, "%d:%d", &on, &oD) != 2 || on < 1 || oD < 0 ||
-          oD > on)
-        die("--dfr-outer needs n:D with 0 <= D <= n, e.g. 1009:500");
-      printf("# concatenated code: outer (length %d, handles 2E+S <= %d, GF(2^%d) "
-             "symbols)  o  inner %s (k_in=%d)\n",
-             on, oD, mm, In->name, In->k);
-      dfr_concat(In, on, oD, mm, dfr_p, dfr_trials, 0, NULL, verbose);
-      return 0;
-    }
     GRS *G = grs_new(F, no, ko, shuffle, randv);
     if (nerr < 0)
       nerr = In->t * ((no - ko) / 2 + 1);
@@ -13584,17 +10053,7 @@ int codes_run(int argc, char **argv) {
            ko * mm, (no - ko + 1) * In->dmin);
     if (only_list)
       return 0;
-    if (dfr) {
-      dfr_concat(In, no, no - ko, mm, dfr_p, dfr_trials, dfr_sim, G, verbose);
-      return 0;
-    }
-    if (strcmp(error_model, "uniform") && errors_explicit)
-      die("--errors/--no-errors cannot be combined with structured --error-model");
-    if (strcmp(error_model, "uniform") &&
-        (omega < 0 || omega_r < 0 || omega_e < 0))
-      die("structured noise needs --omega W --omega-r WR --omega-e WE");
-    run_concat(G, In, trials, nerr, verbose, showv, error_model,
-               noise_n, omega, omega_r, omega_e);
+    run_concat(G, In, trials, nerr, verbose, showv);
     return 0;
   }
   fprintf(stderr, "unknown code '%s' (see --help)\n", code);
@@ -13619,62 +10078,39 @@ int main(int argc, char **argv) { return codes_run(argc, argv); }
 static void unified_usage(void) {
   puts("unified_codes [--family ag|classical] [options] [seed]");
   puts("\nFAMILIES");
-  puts("  ag          Algebraic-geometry codes (default; "
-       "BBGS/Hermitian/Suzuki/custom)");
-  puts("  classical   BCH, Golay, Goppa, alternant, Srivastava/GS, Reed-Muller, Hadamard, LDPC,");
-  puts("              RS/GRS, Gabidulin(rank), product, and concatenated codes");
+  puts("  ag          Algebraic-geometry codes (default; BBGS/Hermitian/Suzuki/custom)");
+  puts("  classical   BCH, Golay, Goppa, alternant, Reed-Muller, Hadamard,");
+  puts("              GRS, Gabidulin(rank), product, and concatenated codes");
   puts("\nHELP");
   puts("  --help                    Show this overview");
   puts("  --help-all                Show the complete help for both families");
   puts("  --family ag --help        Show AG-code options");
   puts("  --family classical --help Show classical-code options");
   puts("\nCLASSICAL FAMILY SHORTCUTS");
-  puts(
-      "  --code SPEC ...           Selects the classical family automatically");
+  puts("  --code SPEC ...           Selects the classical family automatically");
   puts("  --code rm --r 1 --m 8 -fht   RM(1,8), fast Walsh-Hadamard decoding");
   puts("  --code rm --r 2 --m 8        RM(2,8), majority decoding");
-  puts("  --code concat ... --dfr --ber p   decoding failure probability (HQC-style:");
-  puts("                            inner block failure x exact outer RS tail, log domain)");
   puts("\nBUILD");
-  puts("  cc -O2 -std=gnu11 -fopenmp -Wall -Wextra unified_codes.c -lm -o "
-       "unified_codes");
+  puts("  cc -O2 -std=gnu11 -fopenmp -Wall -Wextra unified_codes.c -lm -o unified_codes");
   puts("\nFor the full option list, use --help-all or select a family above.");
 }
 int main(int argc, char **argv) {
   int fam = 0; /* 0=AG, 1=classical */
   int first = 1;
   if (argc > 1 && !strcmp(argv[1], "--family")) {
-    if (argc < 3) {
-      fprintf(stderr, "--family requires ag or classical\n");
-      return 2;
-    }
-    if (!strcmp(argv[2], "ag"))
-      fam = 0;
-    else if (!strcmp(argv[2], "classical") || !strcmp(argv[2], "classic"))
-      fam = 1;
-    else {
-      fprintf(stderr, "unknown family '%s' (use ag or classical)\n", argv[2]);
-      return 2;
-    }
+    if (argc < 3) { fprintf(stderr, "--family requires ag or classical\n"); return 2; }
+    if (!strcmp(argv[2], "ag")) fam = 0;
+    else if (!strcmp(argv[2], "classical") || !strcmp(argv[2], "classic")) fam = 1;
+    else { fprintf(stderr, "unknown family '%s' (use ag or classical)\n", argv[2]); return 2; }
     first = 3;
   } else if (argc > 1 && !strncmp(argv[1], "--family=", 9)) {
     const char *v = argv[1] + 9;
-    if (!strcmp(v, "ag"))
-      fam = 0;
-    else if (!strcmp(v, "classical") || !strcmp(v, "classic"))
-      fam = 1;
-    else {
-      fprintf(stderr, "unknown family '%s' (use ag or classical)\n", v);
-      return 2;
-    }
+    if (!strcmp(v, "ag")) fam = 0;
+    else if (!strcmp(v, "classical") || !strcmp(v, "classic")) fam = 1;
+    else { fprintf(stderr, "unknown family '%s' (use ag or classical)\n", v); return 2; }
     first = 2;
-  } else {
-    /* --code / --mode anywhere on the line selects the classical family */
-    for (int i = 1; i < argc; ++i)
-      if (!strcmp(argv[i], "--code") || !strcmp(argv[i], "--mode")) {
-        fam = 1;
-        break;
-      }
+  } else if (argc > 1 && !strcmp(argv[1], "--code")) {
+    fam = 1;
   }
   if (argc > 1 && !strcmp(argv[1], "--help-all") && first == 1) {
     unified_usage();
@@ -13689,8 +10125,7 @@ int main(int argc, char **argv) {
     return 0;
   }
   if (fam == 1) {
-    /* Pass a compact argv without the family selector to the classical parser.
-     */
+    /* Pass a compact argv without the family selector to the classical parser. */
     int nargc = argc - (first - 1);
     char **nargv = argv + (first - 1);
     return codes_run(nargc, nargv);
