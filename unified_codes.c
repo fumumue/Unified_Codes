@@ -11457,13 +11457,20 @@ static void concat_make_noise(uint8_t *out, int code_n, int noise_n,
   int *r2 = malloc(sizeof(int) * (size_t)(omega_r ? omega_r : 1));
   int *tmp = malloc(sizeof(int) * (size_t)(cap ? cap : 1));
   int *perm = malloc(sizeof(int) * (size_t)(cap ? cap : 1));
+  int *e_pos = malloc(sizeof(int) * (size_t)(omega_e ? omega_e : 1));
   uint8_t *mask = calloc((size_t)noise_n, 1);
-  if (!full || !x || !y || !r1 || !r2 || !tmp || !perm || !mask)
+  if (!full || !x || !y || !r1 || !r2 || !tmp || !perm || !e_pos || !mask)
     die("out of memory generating structured noise");
+  /*
+   * Common random numbers: both models use identical x,y,r1,r2 and e
+   * supports for a given seed. Only the operation that forms the first
+   * two components differs (cyclic convolution versus AND+permutation).
+   */
   concat_noise_pick(noise_n, omega, x);
   concat_noise_pick(noise_n, omega, y);
   concat_noise_pick(noise_n, omega_r, r1);
   concat_noise_pick(noise_n, omega_r, r2);
+  concat_noise_pick(noise_n, omega_e, e_pos);
   if (!strcmp(model, "hqc")) {
     for (int i = 0; i < omega; ++i)
       for (int j = 0; j < omega_r; ++j)
@@ -11486,10 +11493,10 @@ static void concat_make_noise(uint8_t *out, int code_n, int noise_n,
     concat_noise_pick(noise_n, count, perm);
     for (int i = 0; i < count; ++i) full[perm[i]] ^= 1;
   }
-  concat_noise_pick(noise_n, omega_e, tmp);
-  for (int i = 0; i < omega_e; ++i) full[tmp[i]] ^= 1;
+  for (int i = 0; i < omega_e; ++i) full[e_pos[i]] ^= 1;
   memcpy(out, full, (size_t)code_n);
-  free(full); free(x); free(y); free(r1); free(r2); free(tmp); free(perm); free(mask);
+  free(full); free(x); free(y); free(r1); free(r2); free(tmp); free(perm);
+  free(e_pos); free(mask);
 }
 
 /* ---- concatenated code: outer GRS over GF(2^m), inner binary code ---- */
