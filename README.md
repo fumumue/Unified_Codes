@@ -293,8 +293,8 @@ GF(512) と BBGS q=8（a=1,b=2）の試験コマンド例です。以下の `S` 
 検査を通ることを確認してください。
 
 ```sh
-./unified_codes --family ag --curve bbgs --m 9 --q 8 --a 1 --b 2 \\
-  --len 1024 --M 600 --concat-inner goppa:9:55:511:S \\
+./unified_codes --family ag --curve bbgs --m 9 --q 8 --a 1 --b 2 \
+  --len 1024 --M 600 --concat-inner goppa:9:55:511:S \
   --errors 0 -n 1
 ```
 
@@ -659,7 +659,7 @@ Gabidulin符号は `GF(2^m)` 上のランク距離符号です。長さ `n` は 
 `concat_dfr.c` は、符号族を固定せず、内符号・外符号のパラメータと内符号復号器の誤り／消失確率から連接符号のDFRを計算します。詳しい仮定・入力例は [README_CONCAT_DFR_ja.md](README_CONCAT_DFR_ja.md) を参照してください。
 
 ```sh
-./concat_dfr --outer-n 100 --outer-k 80 --outer-d 21 \\
+./concat_dfr --outer-n 100 --outer-k 80 --outer-d 21 \
   --p-error 1e-5 --p-erasure 2e-6
 ```
 
