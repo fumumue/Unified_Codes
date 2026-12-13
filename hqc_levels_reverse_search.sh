@@ -68,6 +68,9 @@ run_level() {
     echo "# pstar=$pstar"
     echo "# baseline_common_model=independent-BSC inner strict BDD + outer strict BDD"
     echo "# baseline_common_model_log2_DFR_upper=$baseline_log2"
+    if awk -v x="$baseline_log2" 'BEGIN { exit !(x > -1.0e-6) }'; then
+        echo "# WARNING: common-model baseline is numerically near 1; this threshold will not meaningfully filter candidates."
+    fi
 
     set --
     old_ifs=$IFS
