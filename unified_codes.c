@@ -7191,7 +7191,7 @@ static int ecp_ag_decode(int n, int M, int g, int t, const fe *received,
 static int ag_concat_run(const fe *Gen, const fe *VG, int npts, int kcode,
                          int rG, int outer_m, const char *inner_spec,
                          unsigned poly, int trials, int nerr, int verbose,
-                         int showv, int burst, int interleave);
+                         int showv, int burst, int interleave, int outer_shorten);
 static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
                                 const char *inner_spec, unsigned poly,
                                 int trials, int nerr, int verbose,
@@ -7273,6 +7273,8 @@ int noize_run(int argc, char **argv) {
       encode_requested = 1;
     } else if (!strcmp(argv[i], "--concat-burst")) {
       concat_burst = 1;
+    } else if (!strcmp(argv[i], "--concat-outer-shorten") && i + 1 < argc) {
+      concat_outer_shorten = atoi(argv[++i]);
     } else if (!strcmp(argv[i], "--interleave") && i + 1 < argc) {
       concat_interleave = atoi(argv[++i]);
     }
@@ -8018,7 +8020,7 @@ int noize_run(int argc, char **argv) {
     if (concat_inner) {
       int rc = ag_concat_run(Gen, VG, npts, kcode, rG, m_bits,
                              concat_inner, poly, trials, nerr, verbose,
-                             show_values, concat_burst, concat_interleave);
+                             show_values, concat_burst, concat_interleave, concat_outer_shorten);
       free(Gen);
       free(R0);
       free(LG.B);
@@ -11734,7 +11736,7 @@ static int ag_erasure_rank(const fe *VG, int rG, const int *Z, int nz) {
 static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
                                 const char *inner_spec, unsigned poly,
                                 int trials, int nerr, int verbose,
-                                int showv, int burst, int interleave) {
+                                int showv, int burst, int interleave, int outer_shorten) {
   int spec_m = 0, spec_t = 0, spec_n = 0, shorten = 0;
   int spec_fields = inner_spec
       ? sscanf(inner_spec, "goppa:%d:%d:%d:%d",
@@ -11745,7 +11747,7 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
     fprintf(stderr, "ERROR: use --concat-inner goppa:m:t[:n[:s]].\n");
     return 2;
   }
-  if (spec_fields < 5) shorten = 0;
+  if (spec_fields < 4) shorten = 0;
   if (shorten < 0) {
     fprintf(stderr, "ERROR: Goppa shortening s must be nonnegative.\n");
     return 2;
@@ -11774,13 +11776,18 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
     return 2;
   }
   int parent_n = In->n, m = outer_m;
+  int outer_keep = npts - outer_shorten;
+  if (outer_shorten < 0 || outer_keep <= kcode || outer_keep > npts) {
+    fprintf(stderr, "ERROR: outer shortening must leave more than k=%d coordinates (1..%d shortened).\\n", kcode, npts-kcode-1);
+    bc_free(In); return 2;
+  }
   int ni = parent_n - shorten;
   if (ni <= 0) {
     fprintf(stderr, "ERROR: shortening removes every inner coordinate.\n");
     bc_free(In);
     return 2;
   }
-  long long total64 = (long long)npts * ni;
+  long long total64 = (long long)outer_keep * ni;
   if (total64 > 200000000LL || total64 > 2147483647LL) {
     fprintf(stderr, "ERROR: concatenated block length exceeds this build's limit.\n");
     bc_free(In);
@@ -11881,7 +11888,7 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
     return 2;
   }
   int rank = 0;
-  for (int x = 0; x < npts && rank < kcode; ++x) {
+  for (int x = 0; x < outer_keep && rank < kcode; ++x) {
     for (int a = 0; a < kcode; ++a)
       colv[a] = basis_value_at(basis_rows[a], x);
     for (int r0 = 0; r0 < kcode; ++r0) {
@@ -11934,7 +11941,7 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
     return 2;
   }
 
-  int outer_k = npts - kcode;
+  int outer_k = outer_keep - kcode;
   int successes = 0, detected = 0, wrong = 0;
   int inner_failures = 0, outer_errors_total = 0, max_outer_errors = 0;
   double enc_total = 0.0, dec_total = 0.0;
@@ -11952,7 +11959,7 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
     /* Random information coordinates, then solve only for the pivot
        coordinates so that every Newton check sum_a c_a h_a(P) is zero. */
     memset(cw, 0, sizeof(fe) * (size_t)npts);
-    for (int x = 0; x < npts; ++x)
+    for (int x = 0; x < outer_keep; ++x)
       if (!is_pivot[x])
         cw[x] = (fe)(rnd() % (uint64_t)FS);
     for (int a = 0; a < kcode; ++a) {
@@ -12001,7 +12008,7 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
     /* Check the generated outer word before it enters the binary inner code. */
     for (int a = 0; a < kcode; ++a) {
       fe check = 0;
-      for (int x = 0; x < npts; ++x)
+      for (int x = 0; x < outer_keep; ++x)
         check ^= mul(cw[x], basis_value_at(basis_rows[a], x));
       if (check) {
         fprintf(stderr, "ERROR: test encoder produced a nonzero outer syndrome at row %d.\n", a);
@@ -12012,7 +12019,7 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
         return 2;
       }
     }
-    for (int x = 0; x < npts; ++x) {
+    for (int x = 0; x < outer_keep; ++x) {
       memset(ib, 0, (size_t)In->k);
       for (int b = 0; b < m; ++b)
         ib[b] = (uint8_t)((cw[x] >> b) & 1u);
@@ -12023,8 +12030,8 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
     if (interleave == 1) {
       memcpy(txbits, bits, (size_t)total);
     } else {
-      for (int base = 0; base < npts; base += interleave) {
-        int width = npts - base;
+      for (int base = 0; base < outer_keep; base += interleave) {
+        int width = outer_keep - base;
         if (width > interleave) width = interleave;
         size_t txbase = (size_t)base * ni;
         for (int j = 0; j < ni; ++j)
@@ -12048,8 +12055,8 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
     if (interleave == 1) {
       memcpy(bits, txbits, (size_t)total);
     } else {
-      for (int base = 0; base < npts; base += interleave) {
-        int width = npts - base;
+      for (int base = 0; base < outer_keep; base += interleave) {
+        int width = outer_keep - base;
         if (width > interleave) width = interleave;
         size_t txbase = (size_t)base * ni;
         for (int j = 0; j < ni; ++j)
@@ -12061,7 +12068,7 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
 
     t0 = now();
     int failed_blocks = 0;
-    for (int x = 0; x < npts; ++x) {
+    for (int x = 0; x < outer_keep; ++x) {
       memset(work, 0, (size_t)parent_n);
       for (int j = 0; j < ni; ++j)
         work[keep_idx[j]] = bits[(size_t)x * ni + j];
