@@ -49,7 +49,7 @@ static double prange_log2_trials(int n, int k, int w)
     return log2_choose(n, w) - log2_choose(n - k, w);
 }
 
-static void print_candidate(const char *name, int din, int exact)
+static void print_candidate(const char *name, int din)
 {
     const int n = OUTER_N * INNER_N;
     const int k = OUTER_K * OUTER_M;
@@ -57,9 +57,8 @@ static void print_candidate(const char *name, int din, int exact)
     const int d_lower = d_outer * din;
     const int t_lower = (d_lower - 1) / 2;
 
-    printf("%-20s [N,K]=[%d,%d], R=%.9f, d_concat %s %d, t_guaranteed %d\n",
-           name, n, k, (double)k / (double)n,
-           exact ? "=" : ">=", d_lower, t_lower);
+    printf("%-20s [N,K]=[%d,%d], R=%.9f, d_concat >= %d, t_guaranteed >= %d\n",
+           name, n, k, (double)k / (double)n, d_lower, t_lower);
 }
 
 int main(int argc, char **argv)
@@ -96,9 +95,9 @@ int main(int argc, char **argv)
            (double)(OUTER_N * INNER_N));
     puts("");
     puts("Guaranteed-distance comparison (bounds, not measured DFR):");
-    print_candidate("RMRS reference", 16, 1);
-    print_candidate("Golay-shortened", 8, 0);
-    print_candidate("Goppa t=4", 9, 0);
+    print_candidate("RMRS reference", 16);
+    print_candidate("Golay-shortened", 8);
+    print_candidate("Goppa t=4", 9);
 
     puts("");
     puts("Construction notes:");
