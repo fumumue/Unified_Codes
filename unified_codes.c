@@ -7549,8 +7549,10 @@ int noize_run(int argc, char **argv) {
     int edge = best >= MAXORB ? best - MAXORB : pl[best].edge;
     NBas HNB;
     memset(&HNB, 0, sizeof HNB);
-    if (newton_basis(edge, M, &HNB) != 0 || HNB.laurent || HNB.n <= 0) {
-      fprintf(stderr, "shortening check: could not construct a non-Laurent L(MP) basis at the selected pole\n");
+    if (newton_basis(edge, M, &HNB) != 0 || HNB.laurent ||
+        HNB.n != M - GENUS + 1) {
+      fprintf(stderr, "shortening check: L(MP) basis is unavailable or fails the Riemann-Roch dimension check (got %d, expected %d)\n",
+              HNB.n, M - GENUS + 1);
       free(HNB.rho); free(HNB.ei); free(HNB.ej);
       return 2;
     }
