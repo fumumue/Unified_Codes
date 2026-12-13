@@ -33,6 +33,8 @@ dt() { ag --curve hermitian --m 6 --M 12 --errors "$1" -ecp | grep -o 'designed 
 check "--ecp-t 省略時の設計値は、実際の誤りの個数(3個と11個)で変わらない" "[ \"\$(dt 3)\" = \"\$(dt 11)\" ] && [ -n \"\$(dt 3)\" ]"
 check "--ecp-t 省略時、設計値の範囲内(誤り 11 個)は復号できる" "ag --curve hermitian --m 6 --M 12 --errors 11 -ecp | grep -q '^# ECP  11 of 11 .*OK'"
 check "--ecp-t 省略時、設計値(t=12)を超える誤り(13個)は OK と表示しない" "! ag --curve hermitian --m 6 --M 12 --errors 13 -ecp | grep -q '^# ECP  13 of 13 .*OK'"
+check "FR/BMS: 既定では、基本限界(tau=19)を超える誤り(21個)でも実際に復号を試み、失敗は FAILED と数える" "ag --curve hermitian --m 6 --M 56 --errors 21 -fr -bms | grep -q '^# FR    FAILED' && ! ag --curve hermitian --m 6 --M 56 --errors 21 -fr -bms | grep -q 'skipped'"
+check "FR/BMS: -strict だけが、注入した誤りの個数と tau を比べて実行を飛ばす" "ag --curve hermitian --m 6 --M 56 --errors 21 -fr -bms -strict | grep -q 'FR   skipped'"
 
 echo "[3] -codeword: 本物の符号語を足して受信語を密にしても、復号結果が変わらない"
 for c in "--curve hermitian --m 6 --errors 10 --M 40" "--curve klein --m 3 --errors 2" "--curve bbgs --m 6 --errors 40"; do
