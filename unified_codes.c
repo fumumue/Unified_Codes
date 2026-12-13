@@ -11735,9 +11735,19 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
                                 const char *inner_spec, unsigned poly,
                                 int trials, int nerr, int verbose,
                                 int showv, int burst, int interleave) {
-  int spec_m = 0;
-  if (!inner_spec || sscanf(inner_spec, "goppa:%d", &spec_m) != 1) {
-    fprintf(stderr, "ERROR: AG concatenation requires --concat-inner goppa:m:t[:n].\n");
+  int spec_m = 0, spec_t = 0, spec_n = 0, shorten = 0;
+  int spec_fields = inner_spec
+      ? sscanf(inner_spec, "goppa:%d:%d:%d:%d",
+               &spec_m, &spec_t, &spec_n, &shorten) : 0;
+  (void)spec_t;
+  (void)spec_n;
+  if (spec_fields < 3) {
+    fprintf(stderr, "ERROR: use --concat-inner goppa:m:t[:n[:s]].\n");
+    return 2;
+  }
+  if (spec_fields < 5) shorten = 0;
+  if (shorten < 0) {
+    fprintf(stderr, "ERROR: Goppa shortening s must be nonnegative.\n");
     return 2;
   }
   if (spec_m != outer_m || outer_m != FM) {
@@ -11751,9 +11761,9 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
     bc_free(In);
     return 2;
   }
-  if (In->k != outer_m) {
-    fprintf(stderr, "ERROR: inner binary Goppa dimension must equal m exactly: k=%d, m=%d.\n",
-            In->k, outer_m);
+  if (In->k < outer_m + shorten) {
+    fprintf(stderr, "ERROR: parent Goppa dimension k=%d is smaller than m+s=%d.\n",
+            In->k, outer_m + shorten);
     bc_free(In);
     return 2;
   }
@@ -11762,13 +11772,46 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
     bc_free(In);
     return 2;
   }
-  long long total64 = (long long)npts * In->n;
+  int parent_n = In->n, m = outer_m;
+  int ni = parent_n - shorten;
+  if (ni <= 0) {
+    fprintf(stderr, "ERROR: shortening removes every inner coordinate.\n");
+    bc_free(In);
+    return 2;
+  }
+  long long total64 = (long long)npts * ni;
   if (total64 > 200000000LL || total64 > 2147483647LL) {
     fprintf(stderr, "ERROR: concatenated block length exceeds this build's limit.\n");
     bc_free(In);
     return 2;
   }
-  int total = (int)total64, ni = In->n, m = outer_m;
+  int total = (int)total64;
+  int *keep_idx = (int *)malloc(sizeof(int) * (size_t)ni);
+  uint8_t *removed = (uint8_t *)calloc((size_t)parent_n, 1);
+  if (!keep_idx || !removed) {
+    fprintf(stderr, "ERROR: out of memory building shortened Goppa support map.\n");
+    free(keep_idx); free(removed); bc_free(In);
+    return 2;
+  }
+  for (int j = 0; j < shorten; ++j) {
+    int pos = In->info[outer_m + j];
+    if (pos < 0 || pos >= parent_n || removed[pos]) {
+      fprintf(stderr, "ERROR: invalid/duplicate shortened information coordinate.\n");
+      free(keep_idx); free(removed); bc_free(In);
+      return 2;
+    }
+    removed[pos] = 1;
+  }
+  int keep_count = 0;
+  for (int j = 0; j < parent_n; ++j)
+    if (!removed[j]) keep_idx[keep_count++] = j;
+  free(removed);
+  if (keep_count != ni) {
+    fprintf(stderr, "ERROR: shortened support map has %d coordinates; expected %d.\n",
+            keep_count, ni);
+    free(keep_idx); bc_free(In);
+    return 2;
+  }
   if (nerr < 0 || nerr > total) {
     fprintf(stderr, "ERROR: --errors must be in 0..%d for this concatenated code.\n", total);
     bc_free(In);
@@ -11792,14 +11835,14 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
   if (ROW_MAX <= 0) {
     fprintf(stderr, "ERROR: invalid FR-VOTE reduction range (M=%d, shift=%d).\n",
             M_SYND, ASHIFT);
-    bc_free(In);
+    free(keep_idx); bc_free(In);
     return 2;
   }
   if (!nz_idx) {
     nz_idx = malloc(sizeof(int) * (size_t)npts);
     if (!nz_idx) {
       fprintf(stderr, "ERROR: cannot allocate AG syndrome support index.\n");
-      bc_free(In);
+      free(keep_idx); bc_free(In);
       return 2;
     }
   }
@@ -11807,7 +11850,7 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
   int br = 0;
   if (!basis_rows) {
     fprintf(stderr, "ERROR: out of memory selecting outer AG checks.\n");
-    bc_free(In);
+    free(keep_idx); bc_free(In);
     return 2;
   }
   for (int i = 0; i < nbasis; ++i)
@@ -11816,6 +11859,7 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
   if (br != kcode) {
     fprintf(stderr, "ERROR: could not identify the %d outer Newton check functions.\n", kcode);
     free(basis_rows);
+    free(keep_idx);
     bc_free(In);
     return 2;
   }
@@ -11832,7 +11876,7 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
   if (!ech || !pivot_matrix || !colv || !pivot_pos || !ech_used || !is_pivot) {
     fprintf(stderr, "ERROR: out of memory preparing the outer AG test encoder.\n");
     free(basis_rows); free(ech); free(pivot_matrix); free(colv);
-    free(pivot_pos); free(ech_used); free(is_pivot); bc_free(In);
+    free(pivot_pos); free(ech_used); free(is_pivot); free(keep_idx); bc_free(In);
     return 2;
   }
   int rank = 0;
@@ -11863,7 +11907,7 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
   if (rank != kcode) {
     fprintf(stderr, "ERROR: AG check map has only %d independent columns; need %d.\n", rank, kcode);
     free(basis_rows); free(ech); free(pivot_matrix); free(colv);
-    free(pivot_pos); free(ech_used); free(is_pivot); bc_free(In);
+    free(pivot_pos); free(ech_used); free(is_pivot); free(keep_idx); bc_free(In);
     return 2;
   }
   free(ech); free(colv); free(ech_used);
@@ -11874,9 +11918,9 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
   fe *aug = malloc(sizeof(fe) * (size_t)kcode * (size_t)(kcode + 1));
   uint8_t *bits = malloc((size_t)total);
   uint8_t *txbits = malloc((size_t)total);
-  uint8_t *work = malloc((size_t)ni);
-  uint8_t *dec = malloc((size_t)ni);
-  uint8_t *reenc = malloc((size_t)ni);
+  uint8_t *work = malloc((size_t)parent_n);
+  uint8_t *dec = malloc((size_t)parent_n);
+  uint8_t *reenc = malloc((size_t)parent_n);
   uint8_t *ib = calloc((size_t)In->k, 1);
   int *ep = malloc(sizeof(int) * (size_t)(nerr ? nerr : 1));
   if (!cw || !received || !corrected || !aug || !bits || !txbits ||
@@ -11885,7 +11929,7 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
     free(basis_rows); free(pivot_matrix); free(pivot_pos); free(is_pivot);
     free(cw); free(received); free(corrected); free(aug);
     free(bits); free(txbits); free(work); free(dec); free(reenc); free(ib); free(ep);
-    bc_free(In);
+    free(keep_idx); bc_free(In);
     return 2;
   }
 
@@ -11893,10 +11937,12 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
   int successes = 0, detected = 0, wrong = 0;
   int inner_failures = 0, outer_errors_total = 0, max_outer_errors = 0;
   double enc_total = 0.0, dec_total = 0.0;
-  printf("# concatenated code: outer AG[n=%d,k=%d] over GF(2^%d), inner binary %s [n=%d,k=%d]\n",
-         npts, outer_k, m, In->name, ni, In->k);
-  printf("# binary length N=%d, dimension K=%d; Goppa t=%d; interleave D=%d\n",
-         total, outer_k * m, In->t, interleave);
+  printf("# concatenated code: outer AG[n=%d,k=%d] over GF(2^%d), inner shortened binary Goppa [n=%d,k=%d]\n",
+         npts, outer_k, m, ni, m);
+  printf("# parent Goppa: [n=%d,k=%d], t=%d; shortened s=%d information coordinates\n",
+         parent_n, In->k, In->t, shorten);
+  printf("# binary length N=%d, dimension K=%d; interleave D=%d\n",
+         total, outer_k * m, interleave);
   printf("# outer checks: %d Newton basis functions; decoder uses direct syndromes (no Gen/VG)\n", kcode);
   printf("# outer decoder: Newton syndrome + FR-VOTE; failed inner blocks become zero symbols\n");
 
@@ -11927,7 +11973,7 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
         free(basis_rows); free(pivot_matrix); free(pivot_pos); free(is_pivot);
         free(cw); free(received); free(corrected); free(aug);
         free(bits); free(txbits); free(work); free(dec); free(reenc); free(ib); free(ep);
-        bc_free(In);
+        free(keep_idx); bc_free(In);
         return 2;
       }
       if (p0 != c)
@@ -11961,14 +12007,16 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
         free(basis_rows); free(pivot_matrix); free(pivot_pos); free(is_pivot);
         free(cw); free(received); free(corrected); free(aug);
         free(bits); free(txbits); free(work); free(dec); free(reenc); free(ib); free(ep);
-        bc_free(In);
+        free(keep_idx); bc_free(In);
         return 2;
       }
     }
     for (int x = 0; x < npts; ++x) {
       for (int b = 0; b < m; ++b)
         ib[b] = (uint8_t)((cw[x] >> b) & 1u);
-      bc_encode(In, ib, bits + (size_t)x * ni);
+      bc_encode(In, ib, reenc);
+      for (int j = 0; j < ni; ++j)
+        bits[(size_t)x * ni + j] = reenc[keep_idx[j]];
     }
     if (interleave == 1) {
       memcpy(txbits, bits, (size_t)total);
@@ -12012,7 +12060,9 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
     t0 = now();
     int failed_blocks = 0;
     for (int x = 0; x < npts; ++x) {
-      memcpy(work, bits + (size_t)x * ni, (size_t)ni);
+      memset(work, 0, (size_t)parent_n);
+      for (int j = 0; j < ni; ++j)
+        work[keep_idx[j]] = bits[(size_t)x * ni + j];
       int dr = bc_decode(In, work, NULL, dec);
       if (dr < 0) {
         ++failed_blocks;
@@ -12025,8 +12075,11 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
         ib[b] = dec[In->info[b]] & 1u;
         sym |= (fe)(ib[b] << b);
       }
+      memset(ib, 0, (size_t)In->k);
+      for (int b = 0; b < m; ++b)
+        ib[b] = dec[In->info[b]] & 1u;
       bc_encode(In, ib, reenc);
-      if (memcmp(reenc, dec, (size_t)ni) != 0) {
+      if (memcmp(reenc, dec, (size_t)parent_n) != 0) {
         ++failed_blocks;
         ++inner_failures;
         received[x] = 0;
@@ -12104,7 +12157,7 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
   free(basis_rows); free(pivot_matrix); free(pivot_pos); free(is_pivot);
   free(cw); free(received); free(corrected); free(aug);
   free(bits); free(txbits); free(work); free(dec); free(reenc); free(ib); free(ep);
-  bc_free(In);
+  free(keep_idx); bc_free(In);
   return successes == trials ? 0 : 1;
 }
 
