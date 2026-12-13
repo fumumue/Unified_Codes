@@ -3332,7 +3332,21 @@ static fe xdisc(const fe *f, int m, int n) {
   known = ext_known(f, m, n, &an);
   return (fe)(known ^ mul(an, xhat[n]));
 }
-static fe true_syndrome(int n) { return basis_syndrome(idx_of_ord[n]); }
+static fe basis_value_at(int basis_index, int point_index);
+/* Diagnostic only: the syndrome of the simulated received word, computed
+ * directly from recv[].  Do NOT go through basis_syndrome()/pp_S here: in
+ * the Newton path pp_S[] already holds the voted value after poly_finalize(),
+ * which would make "vote_wrong" always 0.  (The simulator sends the all-zero
+ * codeword, so recv == injected error.) */
+static fe true_syndrome(int n) {
+  int bi = idx_of_ord[n];
+  fe acc = 0;
+  for (int i = 0; i < nz_cnt; ++i) {
+    int k = nz_idx[i];
+    acc ^= mul(recv[k], basis_value_at(bi, k));
+  }
+  return acc;
+}
 
 /* ================================================================== */
 /*  MONOMIAL SYNDROME TABLES (Newton polygon, NO dual basis)            */
