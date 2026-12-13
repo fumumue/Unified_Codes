@@ -8021,7 +8021,7 @@ int noize_run(int argc, char **argv) {
     if (concat_inner) {
       int rc = ag_concat_run(Gen, VG, npts, kcode, rG, m_bits,
                              concat_inner, poly, trials, nerr, verbose,
-                             show_values, concat_burst, concat_interleave, concat_outer_shorten);
+                             show_values, concat_burst, concat_interleave);
       free(Gen);
       free(R0);
       free(LG.B);
