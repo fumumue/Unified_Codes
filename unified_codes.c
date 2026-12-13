@@ -7209,7 +7209,7 @@ int noize_run(int argc, char **argv) {
   int run_fr = 1, run_bms = 1, run_vote = 1, run_frvote = 0, only = 0,
       nerr = 256, force = 1, fixed_value_req = 0, run_common_binary = 0,
       encode_requested = 0, run_ecp = 0, ecp_t_req = 0, add_codeword_req = 0,
-      concat_burst = 0,
+      concat_burst = 0, concat_outer_shorten = 0,
       concat_interleave = 1;
   for (int i = 1; i < argc; ++i) {
     { /* accept --force / --fr / --bms / --vote / --basic / --list as well as
