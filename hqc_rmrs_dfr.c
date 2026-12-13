@@ -202,6 +202,7 @@ static void usage(const char *p)
          "  --ram-kb KB              RAM budget for the planning model, default 1024\n"
          "  --max-r R                Maximum RM duplication, 1..16, default 8\n"
          "  --reference              Print machine-readable baseline for concat_dfr\n"
+         "  --pstar-only             Print p* for a preset without parameter optimization\n"
          "  --help                   Show this help\n\n"
          "The program searches RS[n1,k1] over GF(256), k1=security-bits/8,\n"
          "and duplicated RM(1,7) multiplicity r. It reports a Model-1 upper bound.\n"
@@ -214,7 +215,7 @@ int main(int argc, char **argv)
     unsigned security = 128U, target = 128U, ram_kb = 1024U, max_r = 8U;
     unsigned k1, r, n1;
     double pstar;
-    int i, found = 0, we_set = 0, reference_output = 0;
+    int i, found = 0, we_set = 0, reference_output = 0, pstar_only = 0;
     unsigned best_n1 = 0U, best_r = 0U;
     double best_logdfr = 0.0, best_logpi = 0.0;
     unsigned long best_ram = 0UL, best_ops = 0UL;
@@ -244,6 +245,8 @@ int main(int argc, char **argv)
             if (!parse_u32(argv[++i], &ram_kb)) return 2;
         } else if (!strcmp(argv[i], "--reference")) {
             reference_output = 1;
+        } else if (!strcmp(argv[i], "--pstar-only")) {
+            pstar_only = 1;
         } else if (!strcmp(argv[i], "--max-r") && i + 1 < argc) {
             if (!parse_u32(argv[++i], &max_r)) return 2;
         } else {
@@ -263,6 +266,10 @@ int main(int argc, char **argv)
     }
     k1 = security / 8U;
     pstar = compute_pstar(n, w, wr, we);
+    if (pstar_only) {
+        printf("PSTAR pstar=%.17g\n", pstar);
+        return 0;
+    }
 
     puts("HQC-RMRS theoretical DFR search (HQC v5.1 Model 1)");
     printf("Error model: n=%u, omega=%u, omega_r=%u, omega_e=%u\n", n, w, wr, we);
