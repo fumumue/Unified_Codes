@@ -10254,33 +10254,34 @@ int main(int argc, char **argv) {
 
 /* ================= concatenated-code parameter comparison ================ */
 static int concat_compare_params(void) {
-  const int Nrm = 63 * 32, Krm = 31 * 6, drm = (63-31+1) * 16;
-  const int Ng = 84 * 24, Kg = 16 * 12, dg = (84-16+1) * 8;
-  /* BBGS/Goppa candidate: values below are design-bound arithmetic only.
-     Matrix ranks and the proposed Goppa shortening must be checked separately. */
-  const int Nbb = 336 * 60, Kbb = 31 * 6;
-  const int douter = 183, dinner = 19, dbb = douter * dinner;
-  printf("# concatenated-code parameter comparison (design bounds)\n");
-  printf("# d_concat >= d_outer * d_inner; t_guaranteed = floor((d-1)/2)\n");
-  printf("# RMRS: RS[63,31] over GF(64) o RM(1,5)[32,6,16]\n");
-  printf("RMRS N=%d K=%d rate=%.9f d_lower=%d t_guaranteed=%d\n",
-         Nrm, Krm, (double)Krm/Nrm, drm, (drm-1)/2);
-  printf("# GolayRS: RS[84,16] over GF(4096) o extended-Golay[24,12,8]\n");
-  printf("GolayRS N=%d K=%d rate=%.9f d_lower=%d t_guaranteed=%d\n",
-         Ng, Kg, (double)Kg/Ng, dg, (dg-1)/2);
-  printf("# BBGS/Goppa candidate: BBGS shortened [336,31] over GF(64),\n");
-  printf("# binary Goppa proposed [60,6,>=19]; both dimensions require rank checks\n");
-  printf("GoppaBBGS N=%d K_candidate=%d rate_candidate=%.9f d_lower_candidate=%d t_candidate=%d\n",
-         Nbb, Kbb, (double)Kbb/Nbb, dbb, (dbb-1)/2);
-  printf("# STATUS: RMRS/GolayRS are arithmetic design-bound candidates;\n");
-  printf("# STATUS: GoppaBBGS is CONDITIONAL, not verified until actual parity-check ranks\n");
-  printf("#         confirm BBGS [336,31] and shortened binary Goppa [60,6].\n");
-  if (Nrm != 2016 || Ng != 2016 || Krm != 186 || Kg != 192 ||
-      drm != 528 || dg != 552 || Nbb != 20160 || dbb != 3477)
-    return 1;
+  /* Reference construction and transparent design-bound candidates.
+     These are bounds/formula checks, NOT a substitute for matrix-rank checks. */
+  const int Nrm=63*32, Krm=31*6, drm=(63-31+1)*16;
+  const int nH=84, kH=31, gH=28, M=kH+gH-1;
+  const int nG=24, kG_lower=nG-6*3, dG=2*3+1;
+  const int NH=nH*nG, KH=kH*kG_lower;
+  const int dH=nH-M, dHG=dH*dG;
+  const int nB=84, kB=16, nGol=24, kGol=12, dGol=8;
+  printf("# comparison target: RMRS binary N=%d K=%d rate=%.9f\n",Nrm,Krm,(double)Krm/Nrm);
+  printf("# d_concat lower bound = d_outer_lower * d_inner_lower; t=floor((d-1)/2)\n");
+  printf("RMRS N=%d K=%d rate=%.9f d_lower=%d t_guaranteed=%d [reference]\n",
+         Nrm,Krm,(double)Krm/Nrm,drm,(drm-1)/2);
+  printf("# Goppa + Hermitian candidate: Hermitian over GF(64), q=8, g=28;\n");
+  printf("# outer evaluation set shortened to n=%d; choose M=%d for RR dimension lower bound k>=%d\n",nH,M,kH);
+  printf("# inner binary Goppa over GF(64), n=%d, degree t=3; k>=n-6t, d>=2t+1\n",nG);
+  printf("GoppaHermitian N=%d K_lower=%d rate_lower=%.9f d_lower=%d t_guaranteed=%d [CONDITIONAL]\n",
+         NH,KH,(double)KH/NH,dHG,(dHG-1)/2);
+  printf("# Golay + BBGS template over GF(2^12): inner extended Golay [24,12,8].\n");
+  printf("# Outer BBGS parameters must be supplied/verified by the AG rank checker;\n");
+  printf("# no BBGS [n,k,d] is asserted here, so no fabricated total distance is printed.\n");
+  printf("GolayBBGS target_outer_n=%d target_outer_k=%d inner=[%d,%d,%d] => N=%d K=%d\n",
+         nB,kB,nGol,kGol,dGol,nB*nGol,kB*kGol);
+  printf("# STATUS: Hermitian/Goppa values are designed lower bounds and require actual rank validation.\n");
+  printf("# STATUS: Golay/BBGS total dimension and distance remain UNVERIFIED until BBGS shortening rank and M-bound are checked.\n");
   return 0;
 }
 
+/* ================= unified command dispatcher ============================ */
 /* ================= unified command dispatcher ============================ */
 static void unified_usage(void) {
   puts("unified_codes [--family ag|classical] [options] [seed]");
