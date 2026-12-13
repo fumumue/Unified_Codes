@@ -7191,11 +7191,11 @@ static int ecp_ag_decode(int n, int M, int g, int t, const fe *received,
 static int ag_concat_run(const fe *Gen, const fe *VG, int npts, int kcode,
                          int rG, int outer_m, const char *inner_spec,
                          unsigned poly, int trials, int nerr, int verbose,
-                         int showv, int burst, int interleave, int outer_shorten);
+                         int showv, int burst, int interleave);
 static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
                                 const char *inner_spec, unsigned poly,
                                 int trials, int nerr, int verbose,
-                                int showv, int burst, int interleave);
+                                int showv, int burst, int interleave, int outer_shorten);
 
 int noize_run(int argc, char **argv) {
   const char *terms = "16,0;0,1;15,4;12,16", *polespec = NULL,
@@ -8535,7 +8535,7 @@ int noize_run(int argc, char **argv) {
            npts, npts - kcode, m_bits, M - 2 * GENUS + 2);
     int rc = ag_concat_frvote_run(npts, kcode, m_bits, concat_inner, poly,
                                   trials, nerr, verbose, show_values,
-                                  concat_burst, concat_interleave);
+                                  concat_burst, concat_interleave, concat_outer_shorten);
     for (int i = 0; i < nbasis; ++i)
       free(basis[i].val);
     if (via_newton[best]) {
@@ -11778,7 +11778,7 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
   int parent_n = In->n, m = outer_m;
   int outer_keep = npts - outer_shorten;
   if (outer_shorten < 0 || outer_keep <= kcode || outer_keep > npts) {
-    fprintf(stderr, "ERROR: outer shortening must leave more than k=%d coordinates (1..%d shortened).\\n", kcode, npts-kcode-1);
+    fprintf(stderr, "ERROR: outer shortening must leave more than k=%d coordinates (0..%d shortened).\n", kcode, npts-kcode-1);
     bc_free(In); return 2;
   }
   int ni = parent_n - shorten;
