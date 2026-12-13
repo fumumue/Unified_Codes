@@ -69,6 +69,11 @@ fi
 set -- $reference
 pstar=$1
 baseline_log2=$2
+candidate_target=$baseline_log2
+# concat_family_search accepts finite log2 targets only. For a zero-error
+# baseline (-inf), use a conservative finite sentinel; with pstar=0 its
+# guaranteed-radius candidate bounds are also exactly zero (-inf).
+if [ "$candidate_target" = "-inf" ]; then candidate_target=-1000000; fi
 
 echo "# comparison=RMRS-Model-1-baseline"
 echo "# baseline_pstar=$pstar"
@@ -83,4 +88,4 @@ IFS='
 for arg in $candidate_args; do set -- "$@" "$arg"; done
 IFS=$old_ifs
 # The baseline determines the channel and DFR threshold; these options are owned here.
-exec "$FAMILY_BIN" "$@" --channel-p "$pstar" --target-log2 "$baseline_log2" --sort rate
+exec "$FAMILY_BIN" "$@" --channel-p "$pstar" --target-log2 "$candidate_target" --sort rate
