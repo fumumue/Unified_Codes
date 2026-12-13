@@ -11514,6 +11514,7 @@ static void run_concat(GRS *G, const BinCode *In, int trials, int nerr,
   uint64_t *total_hist = calloc((size_t)N + 1U, sizeof(uint64_t));
   uint64_t *block_hist = calloc((size_t)ni + 1U, sizeof(uint64_t));
   uint64_t *position_hits = calloc((size_t)N, sizeof(uint64_t));
+  uint64_t adjacent_pair_hits = 0;
   if (!bits || !ib || !era || !dec || !noise || !total_hist ||
       !block_hist || !position_hits)
     die("out of memory in concatenated-code experiment");
@@ -11556,6 +11557,8 @@ static void run_concat(GRS *G, const BinCode *In, int trials, int nerr,
         ++position_hits[j];
       }
     }
+    for (long j = 0; j < N; ++j)
+      if (noise[j] && noise[(j + 1) % N]) ++adjacent_pair_hits;
     ++total_hist[total_weight];
     sum_total_weight += (uint64_t)total_weight;
     if (total_weight < min_total_weight) min_total_weight = total_weight;
@@ -11597,9 +11600,9 @@ static void run_concat(GRS *G, const BinCode *In, int trials, int nerr,
     }
     stat_add(&st, cls);
     if (!quiet) {
-      printf("# trial %d: %d bit errors -> inner erasures %d of %d blocks -> "
+      printf("# trial %d: %d effective bit errors (%s) -> inner erasures %d of %d blocks -> "
              "%s\n",
-             tr + 1, nerr, nera, no, cls_name(cls));
+             tr + 1, total_weight, error_model, nera, no, cls_name(cls));
       if (showv && res >= 0)
         printf("# outer decoder located %d symbol positions\n", res);
     }
@@ -11644,9 +11647,15 @@ static void run_concat(GRS *G, const BinCode *In, int trials, int nerr,
         chi2 += d * d / expected;
         if (position_hits[j] > max_hits) max_hits = position_hits[j];
       }
+      long double p = expected / (long double)trials;
+      long double p11 = (long double)adjacent_pair_hits /
+                        ((long double)N * (long double)trials);
+      long double corr = (p > 0.0L && p < 1.0L) ?
+                         (p11 - p * p) / (p * (1.0L - p)) : 0.0L;
       printf("# coordinate-position uniformity: chi2/dof=%.6Lf, max_hits=%llu, expected=%.6Lf\n",
              chi2 / (long double)(N > 1 ? N - 1 : 1),
              (unsigned long long)max_hits, expected);
+      printf("# adjacent-position correlation: p11=%.8Lf, rho=%.8Lf\n", p11, corr);
     } else {
       puts("# coordinate-position uniformity: no errors observed");
     }
@@ -13198,8 +13207,10 @@ int codes_run(int argc, char **argv) {
       compare_rate = atof(argv[++i]);
     else if (!strcmp(argv[i], "--rate-tol") && i + 1 < argc)
       compare_tol = atof(argv[++i]);
-    else if (!strcmp(argv[i], "--seed") && i + 1 < argc)
+    else if (!strcmp(argv[i], "--seed") && i + 1 < argc) {
       compare_seed = (unsigned)strtoul(argv[++i], NULL, 10);
+      seed = compare_seed;
+    }
     else if (!strcmp(argv[i], "--mode") && i + 1 < argc)
       mode = argv[++i];
     else if (!strcmp(argv[i], "--dv") && i + 1 < argc)
