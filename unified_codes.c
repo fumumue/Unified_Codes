@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <math.h>
 #include <errno.h>
 #include <ctype.h>
 
@@ -9694,6 +9695,21 @@ static void run_product(const BinCode *C1, const BinCode *C2, int trials,
   stat_print(&st, what);
 }
 
+/* Generic binary-code security baseline: Prange information-set decoding.
+ * This is only a classical generic-ISD reference estimate, not a security
+ * proof and not a full modern ISD work-factor model. It ignores structure,
+ * memory/time tradeoffs, quantum speedups, and the decoder's DFR. */
+static double log2_choose_int(int n, int k) {
+  if (k < 0 || k > n) return -INFINITY;
+  return (lgamma((double)n + 1.0) - lgamma((double)k + 1.0)
+          - lgamma((double)(n-k) + 1.0)) / log(2.0);
+}
+static double prange_log2_trials(int N, int K, int w) {
+  if (N < 0 || K < 0 || K > N || w < 0 || w > N-K)
+    return INFINITY;
+  return log2_choose_int(N, w) - log2_choose_int(N-K, w);
+}
+
 /* ---- concatenated code: outer GRS over GF(2^m), inner binary code ---- */
 static void run_concat(GRS *G, const BinCode *In, int trials, int nerr,
                        int verbose, int showv) {
@@ -10049,8 +10065,25 @@ int codes_run(int argc, char **argv) {
     printf("# concatenated code: outer %s[%d,%d,%d] over GF(2^%d)  o  inner "
            "%s (k_in=%d, %d message bits per symbol)\n",
            randv ? "GRS" : "RS", no, ko, no - ko + 1, mm, In->name, In->k, mm);
-    printf("# binary length %d, binary dimension %d, d >= %d\n", no * In->n,
-           ko * mm, (no - ko + 1) * In->dmin);
+    int Nbin = no * In->n, Kbin = ko * mm;
+    int dbound = (no - ko + 1) * In->dmin;
+    printf("# binary length %d, binary dimension %d, d >= %d, guaranteed t >= %d\n",
+           Nbin, Kbin, dbound, (dbound - 1) / 2);
+    printf("# inner effective dimension: %d of %d (outer symbol width %d)\n",
+           mm, In->k, mm);
+    if (In->kind == BC_GOPPA)
+      printf("# inner decoder: binary Goppa Euclidean/Patterson-style decoder, t=%d\n", In->t);
+    else if (In->kind == BC_GOLAY)
+      printf("# inner decoder: Golay bounded-distance decoder, t=%d\n", In->t);
+    if (nerr >= 0) {
+      double wf = prange_log2_trials(Nbin, Kbin, nerr);
+      if (isfinite(wf))
+        printf("# generic ISD baseline: Prange log2(expected information sets) = %.3f bits at binary weight w=%d\n",
+               wf, nerr);
+      else
+        printf("# generic ISD baseline: Prange estimate unavailable for w=%d (requires w <= N-K)\n", nerr);
+    }
+    printf("# security note: Prange figure is a baseline only; not a modern ISD security claim.\n");
     if (only_list)
       return 0;
     run_concat(G, In, trials, nerr, verbose, showv);
