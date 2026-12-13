@@ -15,7 +15,7 @@ CFLAGS += -fopenmp
 LDFLAGS += -fopenmp
 endif
 
-all: moffet hqc_rmrs_dfr concat_dfr
+all: moffet hqc_rmrs_dfr concat_dfr concat_reliability_search
 
 moffet: moffet_hu_complete_integrated.c
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LDLIBS)
@@ -32,7 +32,13 @@ concat_dfr: concat_dfr.c
 concat_dfr-x68000: concat_dfr.c
 	$(X68K_CC) $(X68K_CFLAGS) $(X68K_LDFLAGS) -o concat_dfr_x68000 $< $(X68K_LDLIBS)
 
-clean:
-	rm -f moffet hqc_rmrs_dfr hqc_rmrs_dfr_x68000 concat_dfr concat_dfr_x68000
+concat_reliability_search: concat_reliability_search.c
+	$(CC) -O2 -std=c99 -Wall -Wextra -pedantic $(LDFLAGS) -o $@ $< $(LDLIBS)
 
-.PHONY: all clean hqc_rmrs_dfr-x68000 concat_dfr-x68000
+concat_reliability_search-x68000: concat_reliability_search.c
+	$(X68K_CC) $(X68K_CFLAGS) $(X68K_LDFLAGS) -o concat_reliability_search_x68000 $< $(X68K_LDLIBS)
+
+clean:
+	rm -f moffet hqc_rmrs_dfr hqc_rmrs_dfr_x68000 concat_dfr concat_dfr_x68000 concat_reliability_search concat_reliability_search_x68000
+
+.PHONY: all clean hqc_rmrs_dfr-x68000 concat_dfr-x68000 concat_reliability_search-x68000
