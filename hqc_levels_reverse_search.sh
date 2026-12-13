@@ -52,7 +52,10 @@ run_level() {
     pstar=$(printf '%s\n' "$reference" | sed -n 's/.*pstar=\([^ ]*\).*/\1/p')
     baseline_log2=$(printf '%s\n' "$reference" | sed -n 's/.*log2_dfr=\([^ ]*\).*/\1/p')
     inner_log2=$(printf '%s\n' "$reference" | sed -n 's/.*inner_log2_dfr=\([^ ]*\).*/\1/p')
-    if [ -z "$pstar" ] || [ -z "$baseline_log2" ] || [ -z "$inner_log2" ]; then
+    outer_n=$(printf '%s\n' "$reference" | sed -n 's/.*outer_n=\([0-9]*\).*/\1/p')
+    outer_k=$(printf '%s\n' "$reference" | sed -n 's/.*outer_k=\([0-9]*\).*/\1/p')
+    repeat=$(printf '%s\n' "$reference" | sed -n 's/.*rm_repeat=\([0-9]*\).*/\1/p')
+    if [ -z "$pstar" ] || [ -z "$baseline_log2" ] || [ -z "$inner_log2" ] || [ -z "$outer_n" ] || [ -z "$outer_k" ] || [ -z "$repeat" ]; then
         cat "$tmp" >&2
         echo "error: malformed HQC Model-1 reference record for $level" >&2
         exit 1
@@ -65,6 +68,7 @@ run_level() {
         *) label=$level ;;
     esac
     echo "# level=$label"
+    echo "# official_RMRS=RS[$outer_n,$outer_k] + duplicated_RM(1,7)[$((128 * repeat)),8,$((64 * repeat))]"
     echo "# baseline_method=HQC-v5.1-Model-1-Proposition-6.1.4-plus-Theorem-6.1"
     echo "# baseline_pstar=$pstar"
     echo "# baseline_inner_log2_DFR_upper=$inner_log2"
