@@ -26,6 +26,8 @@ jobs:
         run: make test-miura-c34
       - name: Run HQC-RMRS reference export test
         run: make test-hqc-rmrs-dfr
+      - name: Run RMRS-baseline inverse-search smoke test
+        run: make test-rmrs-reverse-search
       - name: Run Alternant-inner AG-outer smoke test
         run: make test-ag-concat-alternant
 
