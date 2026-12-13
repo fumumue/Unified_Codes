@@ -6743,6 +6743,12 @@ int noize_run(int argc, char **argv) {
       bbgs_b = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--errors") && i + 1 < argc)
       nerr = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--error-rate") && i + 1 < argc) {
+      char *end = NULL;
+      error_rate = strtod(argv[++i], &end);
+      if (!end || *end) die("--error-rate expects a decimal value in [0,1]");
+      error_rate_set = 1;
+    }
     else if (!strcmp(argv[i], "--fixed-error-value") && i + 1 < argc)
       fixed_value_req = (int)strtol(argv[++i], NULL, 0);
     else if (!strcmp(argv[i], "-common-binary"))
@@ -10026,7 +10032,8 @@ int codes_run(int argc, char **argv) {
   int no_errors = 0;
   int m = 0, len = -1, k = -1, t = -1, b = 1, nerr = -1, nera = 0, trials = 1,
       verbose = 0, showv = 0, only_list = 0, iters = 8, ext = 0, shuffle = 0,
-      randv = 0, rmr = 2;
+      randv = 0, rmr = 2, error_rate_set = 0;
+  double error_rate = 0.0;
   unsigned poly = 0, seed = 1;
   for (int i = 1; i < argc; ++i) {
     if (!strcmp(argv[i], "--code") && i + 1 < argc)
@@ -10096,6 +10103,10 @@ int codes_run(int argc, char **argv) {
   }
   if (trials < 1)
     trials = 1;
+  if (error_rate_set && (error_rate < 0.0 || error_rate > 1.0))
+    die("--error-rate must be in [0,1]");
+  if (error_rate_set && strcmp(code, "concat"))
+    die("--error-rate is currently supported only for --code concat; it is a binary-coordinate error rate");
   rng_s ^= (uint64_t)seed * 0x9E3779B97F4A7C15ULL;
   for (int i = 0; i < 8; ++i)
     (void)rnd();
@@ -10208,6 +10219,11 @@ int codes_run(int argc, char **argv) {
            "%s (k_in=%d, %d message bits per symbol)\n",
            randv ? "GRS" : "RS", no, ko, no - ko + 1, mm, In->name, In->k, mm);
     int Nbin = no * In->n, Kbin = ko * mm;
+    if (error_rate_set) {
+      nerr = (int)floor(error_rate * (double)Nbin + 0.5);
+      printf("# requested binary error rate p=%.8f; injected weight w=round(p*N)=%d of N=%d; realized p=%.8f\\n",
+             error_rate, nerr, Nbin, Nbin ? (double)nerr / Nbin : 0.0);
+    }
     int dbound = (no - ko + 1) * In->dmin;
     printf("# binary length %d, binary dimension %d, d >= %d, guaranteed t >= %d\n",
            Nbin, Kbin, dbound, (dbound - 1) / 2);
