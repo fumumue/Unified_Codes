@@ -11620,7 +11620,7 @@ static void run_concat(GRS *G, const BinCode *In, int trials, int nerr,
                         (long double)st.trials +
                         z2 / (4.0L * (long double)st.trials *
                               (long double)st.trials)) / den;
-    printf("# simulated DFR = %.6Le (%ld/%d), Wilson 95%% CI [%.6Le, %.6Le]\\n",
+    printf("# simulated DFR = %.6Le (%ld/%d), Wilson 95%% CI [%.6Le, %.6Le]\n",
            phat, failures, st.trials,
            center - half < 0.0L ? 0.0L : center - half,
            center + half > 1.0L ? 1.0L : center + half);
