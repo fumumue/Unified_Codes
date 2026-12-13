@@ -11761,9 +11761,10 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
     bc_free(In);
     return 2;
   }
-  if (In->k < outer_m + shorten) {
-    fprintf(stderr, "ERROR: parent Goppa dimension k=%d is smaller than m+s=%d.\n",
-            In->k, outer_m + shorten);
+  if (shorten != In->k - outer_m) {
+    fprintf(stderr,
+            "ERROR: true shortening requires s=k-m=%d; supplied s=%d.\n",
+            In->k - outer_m, shorten);
     bc_free(In);
     return 2;
   }
