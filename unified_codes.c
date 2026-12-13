@@ -1494,6 +1494,49 @@ static fe mono_eval(fe x, fe y, int i, int j) {
   return gexp[ex];
 }
 
+/* Rank of a row-major matrix over the active GF(2^m). The input is copied. */
+static int gf_matrix_rank(const fe *src, int rows, int cols) {
+  if (!src || rows < 0 || cols < 0 ||
+      (size_t)rows > SIZE_MAX / (size_t)(cols ? cols : 1) / sizeof(fe))
+    return -1;
+  size_t count = (size_t)rows * (size_t)cols;
+  fe *a = malloc((count ? count : 1) * sizeof(fe));
+  if (!a)
+    return -1;
+  if (count)
+    memcpy(a, src, count * sizeof(fe));
+  int rank = 0;
+  for (int col = 0; col < cols && rank < rows; ++col) {
+    int pivot = rank;
+    while (pivot < rows && !a[(size_t)pivot * cols + col])
+      ++pivot;
+    if (pivot == rows)
+      continue;
+    if (pivot != rank) {
+      for (int j = col; j < cols; ++j) {
+        fe t = a[(size_t)rank * cols + j];
+        a[(size_t)rank * cols + j] = a[(size_t)pivot * cols + j];
+        a[(size_t)pivot * cols + j] = t;
+      }
+    }
+    fe *pr = a + (size_t)rank * cols;
+    fe iv = inv(pr[col]);
+    for (int j = col; j < cols; ++j)
+      pr[j] = mul(pr[j], iv);
+    for (int i = rank + 1; i < rows; ++i) {
+      fe *rr = a + (size_t)i * cols;
+      fe factor = rr[col];
+      if (!factor)
+        continue;
+      for (int j = col; j < cols; ++j)
+        rr[j] ^= mul(factor, pr[j]);
+    }
+    ++rank;
+  }
+  free(a);
+  return rank;
+}
+
 /* Fast row evaluation: out[k] = x_k^i y_k^j for k < n, using precomputed
  * log arrays (lx[k], ly[k] = -1 for a zero coordinate).  Same result as
  * mono_eval, but without per-element 64-bit division (Barrett reduction). */
@@ -6657,7 +6700,8 @@ int noize_run(int argc, char **argv) {
   const char *curve_name = "bbgs";
   int len_req = -1, half = 0, q_req = -1, terms_set = 0, m_bits = 6, Mreq = -1,
       bbgs_a = 1, bbgs_b = 2, place_req = -1, trials = 1, verbose = 0,
-      show_values = 0, only_list = 0, Jstep = 16, Jmax = 700;
+      show_values = 0, only_list = 0, shorten_check_req = 0,
+      Jstep = 16, Jmax = 700;
   unsigned poly = 0, seed = 1;
   int run_fr = 1, run_bms = 1, run_vote = 1, run_frvote = 0, only = 0,
       nerr = 256, force = 1, fixed_value_req = 0, run_common_binary = 0,
@@ -6668,7 +6712,8 @@ int noize_run(int argc, char **argv) {
       static const char *flags[] = {"half",   "force",    "fr",     "bms",
                                     "vote",   "frvote",   "basic",  "list",
                                     "v",      "nonewton", "strict", "limits",
-                                    "nopoly", "forney",   "kotter", "encode", NULL};
+                                    "nopoly", "forney",   "kotter", "encode",
+                                    "shorten-check", NULL};
       if (argv[i][0] == '-' && argv[i][1] == '-')
         for (int f = 0; flags[f]; ++f)
           if (!strcmp(argv[i] + 2, flags[f])) {
@@ -6687,6 +6732,8 @@ int noize_run(int argc, char **argv) {
       terms_set = 1;
     } else if (!strcmp(argv[i], "--len") && i + 1 < argc)
       len_req = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "-shorten-check"))
+      shorten_check_req = 1;
     else if (!strcmp(argv[i], "--q") && i + 1 < argc) {
       ++i;
       q_req = strcmp(argv[i], "auto") ? atoi(argv[i]) : -1;
@@ -6989,8 +7036,16 @@ int noize_run(int argc, char **argv) {
     len_req = 8192; /* default code length cap (override with --len) */
     printf("# code length capped at 8192 (use --len L to change)\n");
   }
-  if (len_req > 0 && len_req < npts)
-    npts = len_req; /* puncturing: keep the first points only */
+  if (shorten_check_req) {
+    if (len_req <= 0 || len_req >= npts) {
+      fprintf(stderr, "--shorten-check requires --len between 1 and the full point count (%d)\n", npts);
+      return 2;
+    }
+    printf("# shortening-rank check: retain first %d of %d positions;\n", len_req, npts);
+    puts("# omitted parent coordinates are constrained to zero (true shortening).");
+  } else if (len_req > 0 && len_req < npts) {
+    npts = len_req; /* ordinary --len mode is puncturing */
+  }
   printf("# curve over GF(2^%d) [poly 0x%X]: X-degree %d, genus g = %d, n = %d "
          "affine rational points\n",
          FM, FM ? poly : 0, dx_deg, genus_g, nfull);
@@ -7489,6 +7544,58 @@ int noize_run(int argc, char **argv) {
   if (best < 0) {
     fprintf(stderr, "no usable rational place for a one-point code\n");
     return 1;
+  }
+  if (shorten_check_req) {
+    int edge = best >= MAXORB ? best - MAXORB : pl[best].edge;
+    NBas HNB;
+    memset(&HNB, 0, sizeof HNB);
+    if (newton_basis(edge, M, &HNB) != 0 || HNB.laurent || HNB.n <= 0) {
+      fprintf(stderr, "shortening check: could not construct a non-Laurent L(MP) basis at the selected pole\n");
+      free(HNB.rho); free(HNB.ei); free(HNB.ej);
+      return 2;
+    }
+    int bad_basis = 0;
+    for (int i = 0; i < HNB.n; ++i)
+      if (HNB.ei[i] < 0 || HNB.ej[i] < 0)
+        bad_basis = 1;
+    if (bad_basis || (size_t)HNB.n > SIZE_MAX / (size_t)nfull / sizeof(fe)) {
+      fprintf(stderr, "shortening check: unsupported basis or matrix size\n");
+      free(HNB.rho); free(HNB.ei); free(HNB.ej);
+      return 2;
+    }
+    fe *Hfull = malloc(sizeof(fe) * (size_t)HNB.n * (size_t)nfull);
+    if (!Hfull) {
+      fprintf(stderr, "shortening check: matrix allocation failed\n");
+      free(HNB.rho); free(HNB.ei); free(HNB.ej);
+      return 2;
+    }
+    for (int i = 0; i < HNB.n; ++i)
+      for (int p = 0; p < nfull; ++p)
+        Hfull[(size_t)i * nfull + p] =
+            mono_eval(PXv[p], PYv[p], HNB.ei[i], HNB.ej[i]);
+    int rank_full = gf_matrix_rank(Hfull, HNB.n, nfull);
+    int rank_keep = gf_matrix_rank(Hfull, HNB.n, len_req);
+    int k_parent = rank_full >= 0 ? nfull - rank_full : -1;
+    int k_short = rank_keep >= 0 ? len_req - rank_keep : -1;
+    printf("# BBGS shortening rank result over GF(2^%d)\n", FM);
+    printf("# selected pole: %s; divisor degree M=%d; genus g=%d\n",
+           best >= MAXORB ? "Newton edge place" : "rational place at infinity", M, GENUS);
+    printf("# L(MP) basis dimension: %d (Riemann-Roch target: %d)\n",
+           HNB.n, M - GENUS + 1);
+    printf("# full parity-check matrix: %d x %d, rank=%d, parent dimension=%d\n",
+           HNB.n, nfull, rank_full, k_parent);
+    printf("# retained parity-check matrix H_T: %d x %d, rank=%d, shortened dimension=%d\n",
+           HNB.n, len_req, rank_keep, k_short);
+    printf("# target parent [1009,704] with rank 305: %s\n",
+           (nfull == 1009 && rank_full == 305) ? "PASS" : "NOT MET");
+    printf("# target shortened [336,31] with rank 305: %s\n",
+           (len_req == 336 && rank_keep == 305 && rank_full == 305) ? "PASS" : "NOT MET");
+    printf("# dual-AG designed-distance bound: d >= M-2g+2 = %d\n",
+           M - 2 * GENUS + 2);
+    puts("# H_T defines the true shortened code: the omitted parent coordinates are fixed to zero.");
+    free(Hfull); free(HNB.rho); free(HNB.ei); free(HNB.ej);
+    return (rank_full == HNB.n && rank_keep == HNB.n &&
+            nfull == 1009 && len_req == 336 && k_short == 31) ? 0 : 3;
   }
   /* free the Newton bases of the candidates that were not chosen */
   for (int ci = 0; ci < ncand; ++ci) {
