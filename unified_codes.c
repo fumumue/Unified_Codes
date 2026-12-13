@@ -11831,7 +11831,7 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
     free(keep_idx); bc_free(In);
     return 2;
   }
-  if (interleave > npts) interleave = npts;
+  if (interleave > outer_keep) interleave = outer_keep;
   if (burst && nerr > ni * interleave) {
     fprintf(stderr, "ERROR: burst length exceeds first interleaver group (%d bits).\n", ni * interleave);
     free(keep_idx); bc_free(In);
