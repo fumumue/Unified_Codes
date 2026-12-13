@@ -11815,18 +11815,18 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
   }
   if (nerr < 0 || nerr > total) {
     fprintf(stderr, "ERROR: --errors must be in 0..%d for this concatenated code.\n", total);
-    bc_free(In);
+    free(keep_idx); bc_free(In);
     return 2;
   }
   if (interleave < 1 || interleave > 256) {
     fprintf(stderr, "ERROR: --interleave must be in 1..256.\n");
-    bc_free(In);
+    free(keep_idx); bc_free(In);
     return 2;
   }
   if (interleave > npts) interleave = npts;
   if (burst && nerr > ni * interleave) {
     fprintf(stderr, "ERROR: burst length exceeds first interleaver group (%d bits).\n", ni * interleave);
-    bc_free(In);
+    free(keep_idx); bc_free(In);
     return 2;
   }
 
@@ -12013,6 +12013,7 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
       }
     }
     for (int x = 0; x < npts; ++x) {
+      memset(ib, 0, (size_t)In->k);
       for (int b = 0; b < m; ++b)
         ib[b] = (uint8_t)((cw[x] >> b) & 1u);
       bc_encode(In, ib, reenc);
@@ -12072,13 +12073,11 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
         continue;
       }
       fe sym = 0;
+      memset(ib, 0, (size_t)In->k);
       for (int b = 0; b < m; ++b) {
         ib[b] = dec[In->info[b]] & 1u;
         sym |= (fe)(ib[b] << b);
       }
-      memset(ib, 0, (size_t)In->k);
-      for (int b = 0; b < m; ++b)
-        ib[b] = dec[In->info[b]] & 1u;
       bc_encode(In, ib, reenc);
       if (memcmp(reenc, dec, (size_t)parent_n) != 0) {
         ++failed_blocks;
@@ -12101,7 +12100,7 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
           free(basis_rows); free(pivot_matrix); free(pivot_pos); free(is_pivot);
           free(cw); free(received); free(corrected); free(aug);
           free(bits); free(txbits); free(work); free(dec); free(reenc); free(ib); free(ep);
-          bc_free(In);
+          free(keep_idx); bc_free(In);
           return 2;
         }
         true_pos[outer_weight] = x;
