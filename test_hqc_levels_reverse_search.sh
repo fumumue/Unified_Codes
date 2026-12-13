@@ -12,4 +12,5 @@ printf '%s\n' "$OUT" | grep -Fq '# official_RMRS=RS[46,16] + duplicated_RM(1,7)[
 printf '%s\n' "$OUT" | grep -Fq '# official_RMRS=RS[56,24] + duplicated_RM(1,7)[640,8,320]'
 printf '%s\n' "$OUT" | grep -Fq 'baseline_common_model_log2_DFR_upper='
 printf '%s\n' "$OUT" | grep -Fq 'rm_repeat'
+printf '%s\n' "$OUT"
 echo "HQC levels common-BDD baseline integration: PASS"
