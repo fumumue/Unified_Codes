@@ -5854,6 +5854,7 @@ static void usage(void) {
       "  -show-values     print injected and decoded error values\n"
       "  -strict          skip FR/BMS when t exceeds the basic bound tau "
       "(default: run them anyway)\n"
+      "  --allow-beyond-bound  experimental: run voting decoders above tau_vote\n"
       "  -limits          print the parameter limits of this build/curve and "
       "exit\n"
       "  --suggest-param  print a descending-M parameter/rate frontier and exit\n"
@@ -7014,14 +7015,14 @@ int noize_run(int argc, char **argv) {
   int run_fr = 1, run_bms = 1, run_vote = 1, run_frvote = 0, only = 0,
       nerr = 256, force = 1, fixed_value_req = 0, run_common_binary = 0,
       encode_requested = 0, run_ecp = 0, concat_burst = 0,
-      concat_interleave = 1;
+      concat_interleave = 1, allow_beyond_bound = 0;
   for (int i = 1; i < argc; ++i) {
     { /* accept --force / --fr / --bms / --vote / --basic / --list as well as
          -force ... */
       static const char *flags[] = {
           "half",   "force",  "fr",     "bms",      "vote",   "frvote",
           "basic",  "list",   "v",      "nonewton", "strict", "limits",
-          "nopoly", "forney", "kotter", "encode", "ecp", NULL};
+          "nopoly", "forney", "kotter", "encode", "ecp", "allow-beyond-bound", NULL};
       if (argv[i][0] == '-' && argv[i][1] == '-')
         for (int f = 0; flags[f]; ++f)
           if (!strcmp(argv[i] + 2, flags[f])) {
@@ -7098,6 +7099,8 @@ int noize_run(int argc, char **argv) {
       force = 1;
     else if (!strcmp(argv[i], "-strict"))
       force = 0;
+    else if (!strcmp(argv[i], "-allow-beyond-bound"))
+      allow_beyond_bound = 1;
     else if (!strcmp(argv[i], "-nopoly"))
       use_poly_opt = 0;
     else if (!strcmp(argv[i], "-forney"))
@@ -8053,13 +8056,18 @@ int noize_run(int argc, char **argv) {
     print_limits(GENUS, npts, nerr);
     return 1;
   }
-  if (!concat_inner && nerr > TAU_V && !run_common_binary && !run_ecp) {
+  if (!concat_inner && nerr > TAU_V && !run_common_binary && !run_ecp &&
+      !allow_beyond_bound) {
     fprintf(stderr,
             "%d errors exceed tau_vote = %d for M = %d (need M >= %d)\n", nerr,
             TAU_V, M, 2 * nerr + 2 * GENUS);
     print_limits(GENUS, npts, nerr);
     return 1;
   }
+  if (allow_beyond_bound && !concat_inner && nerr > TAU_V)
+    printf("# EXPERIMENTAL: injected errors t = %d exceed tau_vote = %d; "
+           "attempting selected decoders without changing their algorithms.\n",
+           nerr, TAU_V);
   if (concat_inner)
     printf("# one-point AG/Goppa outer setup: M = %d, g = %d\n", M, GENUS);
   else if (run_ecp)
