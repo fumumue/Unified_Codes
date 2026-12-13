@@ -534,3 +534,43 @@ GitHub Actions上で、次の条件の統合試験を実行しました。
 この結果は「RM(1,7)+RS[255,k]の組み合わせが不可能」という証明ではありません。候補側は独立BSCと保証訂正半径によるBDD上界で評価しており、HQC-RMRS側のProposition 6.1.4に基づくRM内符号上界とは評価方法が異なります。候補の上界が目標に届かない場合、実際のDFRも届かないと断定できるわけではなく、評価上界が粗すぎる可能性があります。
 
 次の改善点は、RM候補に対してもRMRS側と整合する重み分布・復号失敗上界を導入することです。その後にBinary Goppa/AlternantやAG外符号へ範囲を広げます。現時点の探索結果を、符号族全体に対する否定的結論として解釈しないでください。
+
+
+## HQC Level 1・3・5を共通BDDモデルで基準化した逆探索
+
+`hqc_levels_reverse_search.sh` は、HQC v5.1のLevel 1・3・5のRMRS実パラメータを固定し、現在の `concat_family_search` と同じ独立BSC・内符号BDD・外符号strict BDDの評価方法で基準DFR上界を計算してから、候補構成を探索します。
+
+| レベル | 外符号 | 内符号 |
+|---|---|---|
+| HQC-1 | RS[46,16,31] over GF(256) | duplicated RM(1,7) [384,8,192] |
+| HQC-3 | RS[56,24,33] over GF(256) | duplicated RM(1,7) [640,8,320] |
+| HQC-5 | RS[90,32,59] over GF(256) | duplicated RM(1,7) [640,8,320] |
+
+実行例（Binary Goppa内符号とRS外符号の候補を3レベルそれぞれの基準値で探索）：
+
+```sh
+make hqc_rmrs_dfr concat_family_search
+sh hqc_levels_reverse_search.sh \
+  --curve rs --outer-m 8 --outer-n 255 \
+  --inner-family goppa \
+  --goppa-m-min 8 --goppa-m-max 10 \
+  --goppa-n-min 128 --goppa-n-max 255 \
+  --goppa-t-min 2 --goppa-t-max 8 \
+  --top 20
+```
+
+このラッパーは各レベルについて次の処理を行います。
+
+1. `hqc_rmrs_dfr --preset hqc1|hqc3|hqc5 --pstar-only` で、そのレベルの固定重み分布から導かれる `p*` を取得します。
+2. 公式パラメータのRM複製数とRSの長さ・次元を固定し、`concat_family_search` で共通BDDモデルの基準値を計算します。
+3. 同じ `p*` と基準値を使って、指定された候補符号族を探索します。
+
+RM内符号では `--rm-repeat N` を指定できます。RM(R,m)の次元は変えず、長さと最小距離をそれぞれN倍にします。たとえば `--rm-m 7 --rm-r 1 --rm-repeat 3` は `[384,8,192]` を表します。省略時は従来どおり1です。
+
+**評価上の注意：** これはHQC仕様のModel 1/Model 2のDFRを再現する機能ではありません。HQCの固定パラメータを、現行の汎用BDD上界モデルに載せ替えた比較用の基準です。HQCの実際のRM復号器はBDDそのものではないため、この基準値が極端に大きくなったり、候補を十分に絞れなかったりする可能性があります。その場合も計算失敗ではなく、現行モデルの保証半径がHQCの復号能力を十分に表現していないことを示します。候補が基準値を満たしても、実際のDFRや暗号学的安全性が同等だとは結論できません。
+
+統合テスト：
+
+```sh
+make test-hqc-levels-reverse-search
+```
