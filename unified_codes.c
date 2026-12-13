@@ -12921,7 +12921,7 @@ static void usage(void) {
       "  --error-model uniform|hqc|andperm   concat noise model (default uniform)\n"
       "  --noise-n N --omega W --omega-r WR --omega-e WE   HQC/AND-permutation parameters\n"
       "        hqc: cyclic x*r2 XOR r1*y XOR e; andperm: pi1(x AND r1) XOR pi2(y AND r2) XOR e\n"
-      "        specs:  bch:m:t[:n[:b]]  golay  golay24  goppa:m:t[:n]  
+      "        specs:  bch:m:t[:n[:b]]  golay  golay24  goppa:m:t[:n]  "
       "alt:m:n:t  srivastava:m:s[:n[:mu]]  gs:m:s:t[:n]  rm:r:m  drm:copies  had:m  ldpc:n:dv:dc[:t[:seed]]\n"
       "  -eea            alternant/Srivastava: extended-Euclid decoder (no erasures)\n"
       "  (default alternant/Srivastava decoder: Berlekamp-Massey)\n"
