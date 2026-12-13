@@ -10236,7 +10236,10 @@ int codes_run(int argc, char **argv) {
 }
 
 #ifndef CODES_NO_MAIN
-int main(int argc, char **argv) { return codes_run(argc, argv); }
+int main(int argc, char **argv) {
+  if (argc == 2 && !strcmp(argv[1], "--concat-compare-params"))
+    return concat_compare_params();
+ return codes_run(argc, argv); }
 #endif
 #undef gpow
 #undef usage
@@ -10249,6 +10252,35 @@ int main(int argc, char **argv) { return codes_run(argc, argv); }
 #undef fe
 #undef CODES_NO_MAIN
 
+/* ================= concatenated-code parameter comparison ================ */
+static int concat_compare_params(void) {
+  const int Nrm = 63 * 32, Krm = 31 * 6, drm = (63-31+1) * 16;
+  const int Ng = 84 * 24, Kg = 16 * 12, dg = (84-16+1) * 8;
+  /* BBGS/Goppa candidate: values below are design-bound arithmetic only.
+     Matrix ranks and the proposed Goppa shortening must be checked separately. */
+  const int Nbb = 336 * 60, Kbb = 31 * 6;
+  const int douter = 183, dinner = 19, dbb = douter * dinner;
+  printf("# concatenated-code parameter comparison (design bounds)\n");
+  printf("# d_concat >= d_outer * d_inner; t_guaranteed = floor((d-1)/2)\n");
+  printf("# RMRS: RS[63,31] over GF(64) o RM(1,5)[32,6,16]\n");
+  printf("RMRS N=%d K=%d rate=%.9f d_lower=%d t_guaranteed=%d\n",
+         Nrm, Krm, (double)Krm/Nrm, drm, (drm-1)/2);
+  printf("# GolayRS: RS[84,16] over GF(4096) o extended-Golay[24,12,8]\n");
+  printf("GolayRS N=%d K=%d rate=%.9f d_lower=%d t_guaranteed=%d\n",
+         Ng, Kg, (double)Kg/Ng, dg, (dg-1)/2);
+  printf("# BBGS/Goppa candidate: BBGS shortened [336,31] over GF(64),\n");
+  printf("# binary Goppa proposed [60,6,>=19]; both dimensions require rank checks\n");
+  printf("GoppaBBGS N=%d K_candidate=%d rate_candidate=%.9f d_lower_candidate=%d t_candidate=%d\n",
+         Nbb, Kbb, (double)Kbb/Nbb, dbb, (dbb-1)/2);
+  printf("# STATUS: RMRS/GolayRS are arithmetic design-bound candidates;\n");
+  printf("# STATUS: GoppaBBGS is CONDITIONAL, not verified until actual parity-check ranks\n");
+  printf("#         confirm BBGS [336,31] and shortened binary Goppa [60,6].\n");
+  if (Nrm != 2016 || Ng != 2016 || Krm != 186 || Kg != 192 ||
+      drm != 528 || dg != 552 || Nbb != 20160 || dbb != 3477)
+    return 1;
+  return 0;
+}
+
 /* ================= unified command dispatcher ============================ */
 static void unified_usage(void) {
   puts("unified_codes [--family ag|classical] [options] [seed]");
@@ -10257,7 +10289,7 @@ static void unified_usage(void) {
   puts("  classical   BCH, Golay, Goppa, alternant, Reed-Muller, Hadamard,");
   puts("              GRS, Gabidulin(rank), product, and concatenated codes");
   puts("\nHELP");
-  puts("  --help                    Show this overview");
+  puts("  --concat-compare-params   Print RMRS/GolayRS/BBGS-Goppa design-bound comparison");\n  puts("  --help                    Show this overview");
   puts("  --help-all                Show the complete help for both families");
   puts("  --family ag --help        Show AG-code options");
   puts("  --family classical --help Show classical-code options");
