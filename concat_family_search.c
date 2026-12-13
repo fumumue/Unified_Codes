@@ -271,6 +271,23 @@ int main(int argc,char **argv) {
     printf("# model=%s-inner+%s-outer, curve=%s, field=GF(2^%u), n_outer=%u, genus=%u\n",inner_family,strcmp(curve,"rs")?"AG":"RS",curve,mo,no,g);
     printf("# accepted_log2_DFR_interval=[%.12g, %.12g]\n",target_min,target_max);
     printf("# accepted_concat_rate_interval=[%.12g, %.12g]\n",rate_min,rate_max);
+    puts("# channel_model=iid-BSC with independent inner blocks");
+    if(!strcmp(inner_family,"goppa")) {
+        puts("# inner_decoder=Patterson-guaranteed-radius abstraction; decoder execution is not simulated");
+        puts("# inner_DFR_bound=P[Bin(n_inner,channel_p)>t], using binary Goppa d>=2t+1");
+    } else if(!strcmp(inner_family,"alternant")) {
+        puts("# inner_decoder=designed-distance strict BDD abstraction; decoder execution is not simulated");
+        puts("# inner_DFR_bound=P[Bin(n_inner,channel_p)>floor((d_inner-1)/2)]");
+    } else {
+        puts("# inner_decoder=RM parent-code strict BDD abstraction; decoder execution is not simulated");
+        puts("# inner_DFR_bound=P[Bin(n_inner,channel_p)>floor((d_inner-1)/2)]");
+    }
+    if(strcmp(curve,"rs")) {
+        puts("# outer_decoder=one-point-AG designed-distance strict BDD abstraction; Feng-Rao order-bound decoding is not evaluated");
+        puts("# outer_distance_bound=d_outer>=n_outer-M; outer_failure_bound=P[Bin(n_outer,p_inner)>floor((d_outer-1)/2)]");
+    } else {
+        puts("# outer_decoder=RS strict BDD abstraction; outer_failure_bound=P[Bin(n_outer,p_inner)>floor((d_outer-1)/2)]");
+    }
     if(!strcmp(curve,"hermite")) printf("# Hermite: y^%u+y=x^%u, q=%u, n=q^3, g=q(q-1)/2\n",q,q+1U,q);
     if(!strcmp(curve,"miura")) printf("# Miura C_ab: a=%u,b=%u; g=(a-1)(b-1)/2; n and field degree supplied\n",a,b);
     if(!strcmp(curve,"bbgs")) printf("# BBGS: q=%u; n,g,field degree supplied; curve existence/point count not certified\n",q);
@@ -335,7 +352,10 @@ int main(int argc,char **argv) {
     if(!nresults) puts("# no candidates met the target");
     if(!strcmp(curve,"miura")||!strcmp(curve,"bbgs"))
         puts("# NOTE: caller-supplied curve n,g/field parameters are not independently certified.");
-    puts("# DFR is a conservative BDD upper bound; default inner dimension is m_outer, using a subcode (not coordinate shortening).");
+    puts("# DFR is a conservative guarantee-radius upper bound under iid independent blocks; it is not a measured decoder failure rate.");
+    puts("# Goppa mode uses Patterson's guaranteed correction radius t, not a simulated Patterson decoder or its beyond-radius behavior.");
+    puts("# AG mode uses the one-point designed-distance lower bound n-M and strict BDD; Feng-Rao order-bound improvements require semigroup data and are not included.");
+    puts("# Default inner dimension is m_outer, using a binary subcode (not coordinate shortening); existence of the chosen embedding is assumed.");
     if(!strcmp(inner_family,"rm")) {
         if(rm_repeat==1U) puts("# RM inner: exact parameters [2^m, sum_{j=0}^r C(m,j), 2^(m-r)]; parent-code BDD radius with subcode-membership check assumed.");
         else puts("# RM inner: repeated exact parameters [repeat*2^m, sum_{j=0}^r C(m,j), repeat*2^(m-r)]; parent-code BDD radius with subcode-membership check assumed.");
