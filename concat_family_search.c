@@ -336,7 +336,10 @@ int main(int argc,char **argv) {
     if(!strcmp(curve,"miura")||!strcmp(curve,"bbgs"))
         puts("# NOTE: caller-supplied curve n,g/field parameters are not independently certified.");
     puts("# DFR is a conservative BDD upper bound; default inner dimension is m_outer, using a subcode (not coordinate shortening).");
-    if(!strcmp(inner_family,"rm")) puts("# RM inner: repeated exact parameters [repeat*2^m, sum_{j=0}^r C(m,j), repeat*2^(m-r)]; parent-code BDD radius with subcode-membership check assumed.");
+    if(!strcmp(inner_family,"rm")) {
+        if(rm_repeat==1U) puts("# RM inner: exact parameters [2^m, sum_{j=0}^r C(m,j), 2^(m-r)]; parent-code BDD radius with subcode-membership check assumed.");
+        else puts("# RM inner: repeated exact parameters [repeat*2^m, sum_{j=0}^r C(m,j), repeat*2^(m-r)]; parent-code BDD radius with subcode-membership check assumed.");
+    }
     puts("# No codewords or finite-field objects are constructed; Miura/BBGS curve inputs are not independently certified.");
     return stopped?1:0;
 }
