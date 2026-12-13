@@ -1,0 +1,5 @@
+# Demonstration-only toy profile.
+# Replace these rows with code parameters and distances that have been
+# established for actual constructions.
+I repetition3 3 1 3
+O toy_outer 1 100 80 21
