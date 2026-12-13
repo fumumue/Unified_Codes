@@ -11748,7 +11748,6 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
     fprintf(stderr, "ERROR: use --concat-inner goppa:m:t[:n[:s]].\n");
     return 2;
   }
-  if (spec_fields < 4) shorten = 0;
   if (shorten < 0) {
     fprintf(stderr, "ERROR: Goppa shortening s must be nonnegative.\n");
     return 2;
@@ -11764,6 +11763,7 @@ static int ag_concat_frvote_run(int npts, int kcode, int outer_m,
     bc_free(In);
     return 2;
   }
+  if (spec_fields < 4) shorten = In->k - outer_m; /* default: shorten to exactly m information bits */
   if (shorten != In->k - outer_m) {
     fprintf(stderr,
             "ERROR: true shortening requires s=k-m=%d; supplied s=%d.\n",
