@@ -476,3 +476,46 @@ libreoffice --calc goppa_rs_auto.csv
 `--sort rate` の順位は `(m_outer * k_outer)/(n_inner * n_outer)` で計算する連接符号全体の設計符号化率です。同率の場合はDFR上界が `-128` に近い候補を先にします。候補の保存数は `--top N` に制限するため、条件を満たす候補がN件を超えても、結果保存数の上限で検索を打ち切りません（評価回数・DPセル数など別の計算安全上限は残ります）。
 
 ここでの `log2_DFR_upper <= -128` は、指定した独立BSC・内符号の保証訂正半径・外符号strict BDDモデルに基づく上界条件です。実際の復号器のDFRを測定した値ではありません。
+
+
+## RMRSを基準にした連接符号の逆設計探索
+
+`rmrs_reverse_search.sh` は、HQC-RMRS計算機の Model 1 出力を基準にして、別の内符号・外符号の組み合わせを探索するラッパーです。既存の `hqc_rmrs_dfr.c` と `concat_family_search.c` は変更せず、両方の計算結果を接続します。
+
+ビルドとテスト：
+
+```sh
+make hqc_rmrs_dfr concat_family_search
+make test-rmrs-reverse-search
+```
+
+実行例（HQC-1を基準にし、RS外符号とBinary Goppa内符号の候補を探索）：
+
+```sh
+sh rmrs_reverse_search.sh \
+  --preset hqc1 --target-dfr 128 --ram-kb 1024 --max-r 8 \
+  -- \
+  --curve rs --outer-m 8 --outer-n 255 \
+  --inner-family goppa \
+  --goppa-m-min 6 --goppa-m-max 10 \
+  --goppa-n-min 32 --goppa-n-max 255 \
+  --goppa-t-min 1 --goppa-t-max 8 \
+  --top 20
+```
+
+最初の `--` より前は `hqc_rmrs_dfr` に渡す基準RMRSの引数、後ろは `concat_family_search` に渡す候補探索の引数です。基準計算が出力する `pstar` と `log2_DFR_upper` を候補探索に渡すため、候補側で `--channel-p` や `--target-log2` を指定する必要はありません。候補は基準RMRSのDFR上界以下を満たすものに絞り、既定では符号化率の高い順に表示します。
+
+候補探索で指定できる符号族は、現時点の `concat_family_search` が実装している範囲です。
+
+- 内符号：Binary Goppa、Binary Alternant、Reed–Muller
+- 外符号：RS/GRS、Hermite、Miura C_ab、BBGS、Suzuki
+
+**評価上の重要な制限：**
+
+1. 基準値はHQC仕様 v5.1の Model 1 によるRMRSの理論上界です。Model 2の公式DFR値ではありません。
+2. 代替候補は独立BSC・内符号の保証訂正半径・外符号strict BDDに基づく保守的な上界です。RM内符号も一般の保証半径による二項尾確率で評価するため、RMRS側の改良RM上界と評価の鋭さは同一ではありません。
+3. したがって、この探索は「候補の計算上界がRMRSの計算上界以下」という候補抽出です。実際のDFRが同等であること、復号器の実測性能、暗号学的安全性を証明するものではありません。
+4. Binary Goppa/AlternantやAG曲線の実際の生成行列・復号器・有限体上の評価点は構成しません。特にMiura/BBGSの入力曲線データは別途検証が必要です。
+5. この段階では、全てのUnified_Codes復号器・符号族を自動的に探索できるわけではありません。未対応の組み合わせは個別アダプターが必要です。
+
+基準RMRSの探索条件を変えると基準パラメータも変わります。比較結果を再現できるよう、実行時の全引数と出力ヘッダーを保存してください。
