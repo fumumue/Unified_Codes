@@ -11610,6 +11610,21 @@ static void run_concat(GRS *G, const BinCode *In, int trials, int nerr,
   char what[96];
   snprintf(what, sizeof what, "%s noise", error_model);
   stat_print(&st, what);
+  {
+    long failures = (long)st.fail + (long)st.wrong;
+    long double phat = (long double)failures / (long double)st.trials;
+    const long double z = 1.959963984540054L, z2 = z * z;
+    long double den = 1.0L + z2 / (long double)st.trials;
+    long double center = (phat + z2 / (2.0L * (long double)st.trials)) / den;
+    long double half = z * sqrtl(phat * (1.0L - phat) /
+                        (long double)st.trials +
+                        z2 / (4.0L * (long double)st.trials *
+                              (long double)st.trials)) / den;
+    printf("# simulated DFR = %.6Le (%ld/%d), Wilson 95%% CI [%.6Le, %.6Le]\\n",
+           phat, failures, st.trials,
+           center - half < 0.0L ? 0.0L : center - half,
+           center + half > 1.0L ? 1.0L : center + half);
+  }
   printf("# noise model: %s", error_model);
   if (!strcmp(error_model, "uniform"))
     printf(", fixed requested weight=%d\n", nerr);
