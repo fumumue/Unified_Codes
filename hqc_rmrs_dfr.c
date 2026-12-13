@@ -215,7 +215,7 @@ int main(int argc, char **argv)
     unsigned security = 128U, target = 128U, ram_kb = 1024U, max_r = 8U;
     unsigned k1, r, n1;
     double pstar;
-    int i, found = 0, we_set = 0, reference_output = 0, pstar_only = 0;
+    int i, found = 0, we_set = 0, reference_output = 0, pstar_only = 0, level_baseline = 0;
     unsigned best_n1 = 0U, best_r = 0U;
     double best_logdfr = 0.0, best_logpi = 0.0;
     unsigned long best_ram = 0UL, best_ops = 0UL;
@@ -247,6 +247,8 @@ int main(int argc, char **argv)
             reference_output = 1;
         } else if (!strcmp(argv[i], "--pstar-only")) {
             pstar_only = 1;
+        } else if (!strcmp(argv[i], "--level-baseline")) {
+            level_baseline = 1;
         } else if (!strcmp(argv[i], "--max-r") && i + 1 < argc) {
             if (!parse_u32(argv[++i], &max_r)) return 2;
         } else {
@@ -268,6 +270,40 @@ int main(int argc, char **argv)
     pstar = compute_pstar(n, w, wr, we);
     if (pstar_only) {
         printf("PSTAR pstar=%.17g\n", pstar);
+        return 0;
+    }
+    if (level_baseline) {
+        unsigned n1, k1, repeat;
+        double inner_log2, total_log2;
+        const char *level;
+        if (n == 17669U && w == 67U && wr == 76U && we == 76U) {
+            level = "hqc1"; n1 = 46U; k1 = 16U; repeat = 3U;
+        } else if (n == 35851U && w == 101U && wr == 114U && we == 114U) {
+            level = "hqc3"; n1 = 56U; k1 = 24U; repeat = 5U;
+        } else if (n == 57637U && w == 132U && wr == 150U && we == 150U) {
+            level = "hqc5"; n1 = 90U; k1 = 32U; repeat = 5U;
+        } else {
+            fputs("--level-baseline requires an unmodified --preset hqc1|hqc3|hqc5 profile.\n", stderr);
+            return 2;
+        }
+        inner_log2 = inner_dfr_log2(repeat, pstar);
+        total_log2 = outer_dfr_log2(n1, k1, inner_log2);
+        puts("HQC v5.1 Model-1 official-parameter baseline");
+        printf("Level: %s\n", level);
+        printf("Channel coordinate error probability p* = %.17g\n", pstar);
+        printf("Inner duplicated RM(1,7): [%u,8,%u], multiplicity=%u\n",
+               128U * repeat, 64U * repeat, repeat);
+        printf("Inner DFR upper bound: 2^(%.12g)\n", inner_log2);
+        printf("Outer shortened RS: [%u,%u,%u] over GF(256)\n",
+               n1, k1, n1 - k1 + 1U);
+        printf("Outer correction radius: %u symbol errors\n", (n1 - k1) / 2U);
+        printf("Concatenated block length: %u bits\n", n1 * 128U * repeat);
+        printf("Message dimension: %u bits\n", 8U * k1);
+        printf("Code rate: %.12g\n", (double)(8U * k1) / (double)(n1 * 128U * repeat));
+        printf("Model-1 total DFR upper bound: 2^(%.12g)\n", total_log2);
+        printf("LEVEL_REFERENCE level=%s pstar=%.17g inner_log2_dfr=%.17g outer_n=%u outer_k=%u rm_repeat=%u log2_dfr=%.17g\n",
+               level, pstar, inner_log2, n1, k1, repeat, total_log2);
+        puts("Caution: this is the HQC v5.1 Model-1 bound, not the refined correlated Model-2 headline DFR.");
         return 0;
     }
 
