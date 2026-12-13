@@ -10281,6 +10281,8 @@ static int concat_compare_params(void) {
   return 0;
 }
 
+static int concat_compare_params(void);
+
 /* ================= unified command dispatcher ============================ */
 /* ================= unified command dispatcher ============================ */
 static void unified_usage(void) {
