@@ -7573,8 +7573,17 @@ int noize_run(int argc, char **argv) {
       for (int p = 0; p < nfull; ++p)
         Hfull[(size_t)i * nfull + p] =
             mono_eval(PXv[p], PYv[p], HNB.ei[i], HNB.ej[i]);
+    fe *Hkeep = malloc(sizeof(fe) * (size_t)HNB.n * (size_t)len_req);
+    if (!Hkeep) {
+      fprintf(stderr, "shortening check: retained matrix allocation failed\n");
+      free(Hfull); free(HNB.rho); free(HNB.ei); free(HNB.ej);
+      return 2;
+    }
+    for (int i = 0; i < HNB.n; ++i)
+      memcpy(Hkeep + (size_t)i * len_req,
+             Hfull + (size_t)i * nfull, sizeof(fe) * (size_t)len_req);
     int rank_full = gf_matrix_rank(Hfull, HNB.n, nfull);
-    int rank_keep = gf_matrix_rank(Hfull, HNB.n, len_req);
+    int rank_keep = gf_matrix_rank(Hkeep, HNB.n, len_req);
     int k_parent = rank_full >= 0 ? nfull - rank_full : -1;
     int k_short = rank_keep >= 0 ? len_req - rank_keep : -1;
     printf("# BBGS shortening rank result over GF(2^%d)\n", FM);
@@ -7593,7 +7602,7 @@ int noize_run(int argc, char **argv) {
     printf("# dual-AG designed-distance bound: d >= M-2g+2 = %d\n",
            M - 2 * GENUS + 2);
     puts("# H_T defines the true shortened code: the omitted parent coordinates are fixed to zero.");
-    free(Hfull); free(HNB.rho); free(HNB.ei); free(HNB.ej);
+    free(Hkeep); free(Hfull); free(HNB.rho); free(HNB.ei); free(HNB.ej);
     return (rank_full == HNB.n && rank_keep == HNB.n &&
             nfull == 1009 && len_req == 336 && k_short == 31) ? 0 : 3;
   }
