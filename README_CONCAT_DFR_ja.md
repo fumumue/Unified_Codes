@@ -589,3 +589,57 @@ GitHub Actionsの統合試験で、3レベルの公式RMRSパラメータを同�
 この結果は、現行BDDモデルでは3レベルすべての基準上界がほぼ1になることを示します。したがって、スクリプトは比較処理を実行できますが、この閾値では候補を実質的に絞り込めません。内符号のBDD保証半径がHQCのp*に対して小さく、内符号ブロックの失敗確率上界がほぼ1になるためです。これは実装上の異常を示すものではなく、HQCの実際のRM復号器（Hadamard/FHT型）の性能を、汎用strict BDDモデルが表現できていないことを示す診断結果です。
 
 **結論：** ユーザー指定の「既存評価器をHQCにも適用して共通の物差しを作る」段階は実装・テストできました。ただし、この物差しはHQCに対して粗すぎるため、実用的な候補ランキングにはまだ使えません。次の改善では、RM(1,7)の実際のHadamard/FHT復号失敗を評価する、数学的に根拠のある上界を追加し、HQC基準と他の候補を同じモデルで比較できるようにする必要があります。
+
+
+## Binary Goppa（Patterson保証半径）+ one-point AG 外符号
+
+\`concat_family_search\` は、Binary Goppa 内符号と one-point AG 外符号の組み合わせを評価できます。次の例は、Hermite 曲線上の AG 外符号と Binary Goppa 内符号を探索します。
+
+\`\`\`sh
+make concat_family_search
+./concat_family_search --curve hermite --q 4 \
+  --channel-p 0.01 --target-log2 -128 \
+  --inner-family goppa \
+  --goppa-m-min 7 --goppa-m-max 8 \
+  --goppa-n-min 64 --goppa-n-max 128 \
+  --goppa-t-min 2 --goppa-t-max 4 \
+  --outer-M-min 12 --outer-M-max 20 \
+  --sort rate --top 20
+\`\`\`
+
+BBGS のように曲線の有限体次数・評価点数・種数を別途確認して入力する場合は、例えば次の形です（数値は実在曲線・評価点集合について独立に確認した値を指定してください）。
+
+\`\`\`sh
+./concat_family_search --curve bbgs --q 4 --outer-m 6 \
+  --outer-n 1009 --outer-g 123 \
+  --channel-p 0.01 --target-log2 -128 \
+  --inner-family goppa \
+  --goppa-m 8 --goppa-n-min 128 --goppa-n-max 160 \
+  --goppa-t-min 2 --goppa-t-max 4 \
+  --outer-M-min 246 --outer-M-max 300 \
+  --sort rate --top 20
+\`\`\`
+
+### DFR上界の意味
+
+この組み合わせで使う評価は、Patterson 復号器や Feng–Rao 復号器を実行して得る実測DFRではありません。保証訂正半径に基づく、明示的な保守上界です。
+
+1. Binary Goppa 符号は設計パラメータ \(m,t\) に対して \(d_i\ge 2t+1\) の距離保証を使います。Patterson 復号が保証する半径は \(t\) です。
+2. 独立BSCの下で、内符号ブロックの失敗確率を
+   \[
+   p_i\le\Pr[\operatorname{Bin}(n_i,p)>t]
+   \]
+   と評価します。保証半径を超えた誤りをすべて失敗として数えるため、半径外で Patterson 復号が成功する場合は評価に含めません。
+3. one-point AG 外符号は、入力した \(n_o,g,M\) に対して \(d_o\ge n_o-M\) という設計距離下界を使い、strict BDD の保証半径 \(\lfloor(d_o-1)/2\rfloor\) で評価します。
+4. 内符号ブロックの誤り事象が独立同分布であると仮定し、外符号の失敗確率を二項分布の裾確率で上から評価します。
+
+### 現時点で含めていないもの
+
+- **Patterson の実装・実測：** 現在は Patterson の保証訂正半径を使う確率上界です。シンドローム計算、鍵方程式、実際の復号失敗挙動は実行しません。
+- **Feng–Rao の order bound：** AG の Weierstrass 半群・順序集合などの情報を用いた改善訂正能力はまだ計算しません。現状は \(n_o-M\) の設計距離下界を使います。
+- **具体的な符号の構成証明：** BBGS/Miura の入力値や評価点集合、Goppa 多項式、内符号から外符号アルファベットへの部分符号埋め込みは、この探索器だけでは構成・証明しません。特に既定の内符号次元選択は、外符号シンボル幅を収容する二元部分符号が取れることを仮定します。
+- **ブロック間相関：** 内符号ブロックの誤りが独立でない通信路・インターリーブ構成には、この二項裾確率をそのまま適用できません。
+
+出力には \`inner_decoder\`、\`outer_decoder\`、\`channel_model\` と各段の確率上界の説明が表示されます。これにより、候補のDFR値だけでなく、どの保証を使った数値なのかをCSV/ログと一緒に確認できます。
+
+この段階で「Goppa + AG が評価できる」と言えるのは、上記の設計距離・独立BSCモデルによる理論上界です。Feng–Rao の実際の訂正能力まで含む評価は、次の独立した拡張課題です。
