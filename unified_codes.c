@@ -8923,7 +8923,7 @@ static int bc_decode(const BinCode *B, const uint8_t *rcv, const uint8_t *era,
   return altc_decode_bm(B->alt, rcv, era, out);
 }
 
-/* parse "bch:m:t[:n[:b]]", "golay", "golay24", "goppa:m:t[:n]", "alt:m:n:t" */
+/* parse "bch:m:t[:n[:b]]", "golay", "golay24", "goppa:m:t[:n[:poly]], "alt:m:n:t" */
 static BinCode *bc_parse(const char *spec, unsigned poly) {
   char buf[128], *tok[8];
   int nt = 0;
@@ -8952,7 +8952,8 @@ static BinCode *bc_parse(const char *spec, unsigned poly) {
     return bc_from_alt(A, name, v[2]);
   }
   if (!strcmp(tok[0], "goppa") && nt >= 3) {
-    AltCode *A = make_goppa(v[1], poly, v[2], nt > 3 ? v[3] : 0);
+    unsigned gpoly = nt > 4 ? (unsigned)strtoul(tok[4], NULL, 0) : poly;
+    AltCode *A = make_goppa(v[1], gpoly, v[2], nt > 3 ? v[3] : 0);
     snprintf(name, sizeof name, "Goppa[%d,%d,>=%d] GF(2^%d) deg g=%d", A->n,
              A->k, 2 * v[2] + 1, v[1], v[2]);
     return bc_from_alt(A, name, v[2]);
