@@ -7,6 +7,10 @@ OUT=$("$BIN" --curve hermite --q 2 --channel-p 0.01 --target-log2-min -1000 --ta
   --goppa-m 3 --goppa-k 3 --goppa-n-min 7 --goppa-n-max 7 \
   --goppa-t-min 1 --goppa-t-max 1 --outer-M-min 2 --outer-M-max 3)
 printf '%s\n' "$OUT" | grep -Fq 'accepted_log2_DFR_interval=[-1000, 0]'
+printf '%s\n' "$OUT" | grep -Fq 'inner_decoder=Patterson-guaranteed-radius abstraction; decoder execution is not simulated'
+printf '%s\n' "$OUT" | grep -Fq 'inner_DFR_bound=P[Bin(n_inner,channel_p)>t], using binary Goppa d>=2t+1'
+printf '%s\n' "$OUT" | grep -Fq 'outer_decoder=one-point-AG designed-distance strict BDD abstraction; Feng-Rao order-bound decoding is not evaluated'
+printf '%s\n' "$OUT" | grep -Fq 'outer_distance_bound=d_outer>=n_outer-M'
 printf '%s\n' "$OUT" | grep -q 'goppa,3,7,1,4,3,2,>=3,AG,hermite,2,8,1'
 
 # Miura C_ab profile.
