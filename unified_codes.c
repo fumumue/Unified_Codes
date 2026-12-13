@@ -6743,12 +6743,6 @@ int noize_run(int argc, char **argv) {
       bbgs_b = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--errors") && i + 1 < argc)
       nerr = atoi(argv[++i]);
-    else if (!strcmp(argv[i], "--error-rate") && i + 1 < argc) {
-      char *end = NULL;
-      error_rate = strtod(argv[++i], &end);
-      if (!end || *end) die("--error-rate expects a decimal value in [0,1]");
-      error_rate_set = 1;
-    }
     else if (!strcmp(argv[i], "--fixed-error-value") && i + 1 < argc)
       fixed_value_req = (int)strtol(argv[++i], NULL, 0);
     else if (!strcmp(argv[i], "-common-binary"))
@@ -9991,6 +9985,7 @@ static void usage(void) {
       "  --errors e      injected errors (bits / symbols / rank / total bits)\n"
       "                  default: the guaranteed capability of the code\n"
       "  --erasures s    injected erasures (bch, alt, grs)\n"
+      "  --error-rate p  concat: inject round(p*N) binary errors, p in [0,1]\n"
       "  --input FILE    encode/decode data from a file (binary-code families)\n"
       "  --input-format binary|text   input format (default binary)\n"
       "  --output FILE   decoded output file\n"
@@ -10054,6 +10049,12 @@ int codes_run(int argc, char **argv) {
       b = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--errors") && i + 1 < argc)
       nerr = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--error-rate") && i + 1 < argc) {
+      char *end = NULL;
+      error_rate = strtod(argv[++i], &end);
+      if (!end || *end) die("--error-rate expects a decimal value in [0,1]");
+      error_rate_set = 1;
+    }
     else if (!strcmp(argv[i], "--input") && i + 1 < argc)
       input_path = argv[++i];
     else if (!strcmp(argv[i], "--output") && i + 1 < argc)
@@ -10221,7 +10222,7 @@ int codes_run(int argc, char **argv) {
     int Nbin = no * In->n, Kbin = ko * mm;
     if (error_rate_set) {
       nerr = (int)floor(error_rate * (double)Nbin + 0.5);
-      printf("# requested binary error rate p=%.8f; injected weight w=round(p*N)=%d of N=%d; realized p=%.8f\\n",
+      printf("# requested binary error rate p=%.8f; injected weight w=round(p*N)=%d of N=%d; realized p=%.8f\n",
              error_rate, nerr, Nbin, Nbin ? (double)nerr / Nbin : 0.0);
     }
     int dbound = (no - ko + 1) * In->dmin;
