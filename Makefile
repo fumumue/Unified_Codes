@@ -47,6 +47,9 @@ concat_dfr-x68000: concat_dfr.c
 test-concat-noise-models: unified_codes test_concat_noise_models.sh
 	sh test_concat_noise_models.sh ./unified_codes
 
+compare-concat-noise-models: unified_codes compare_concat_noise_models.sh
+	sh compare_concat_noise_models.sh 1000 123
+
 test-concat-dfr: concat_dfr test_concat_dfr.sh
 	sh test_concat_dfr.sh ./concat_dfr
 
@@ -74,4 +77,4 @@ test-ag-concat-alternant: moffet test_ag_concat_alternant.sh
 clean:
 	rm -f unified_codes moffet hqc_rmrs_dfr hqc_rmrs_dfr_x68000 concat_dfr concat_dfr_x68000 concat_family_search concat_family_search_x68000 miura_c34_verify
 
-.PHONY: all clean test-concat-noise-models test-concat-dfr test-hqc-rmrs-dfr test-rmrs-reverse-search test-hqc-levels-reverse-search test-ag-concat-alternant test-family-dfr test-miura-c34 test-auto-family-dfr hqc_rmrs_dfr-x68000 concat_dfr-x68000 concat_family_search-x68000
+.PHONY: all clean compare-concat-noise-models test-concat-noise-models test-concat-dfr test-hqc-rmrs-dfr test-rmrs-reverse-search test-hqc-levels-reverse-search test-ag-concat-alternant test-family-dfr test-miura-c34 test-auto-family-dfr hqc_rmrs_dfr-x68000 concat_dfr-x68000 concat_family_search-x68000
