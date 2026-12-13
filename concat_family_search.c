@@ -26,7 +26,7 @@
 #define MAX_RESULTS 2048U
 
 typedef struct {
-    unsigned mi, ni, t, ki, ksi, di, radius, mo, no, M, ko, d;
+    unsigned mi, ni, t, ki, ksi, di, radius, mo, no, M, ko, d, repeat;
     double logdfr;
 } Result;
 
@@ -145,7 +145,7 @@ static void usage(const char *p) {
     puts("Inner options: --inner-family goppa|alternant|rm (default goppa)");
     puts("  Goppa/Alternant: --goppa-m M or --goppa-m-min/max M; --goppa-n-min/max N; --goppa-t-min/max T");
     puts("  --inner-k K (selected inner dimension; default outer symbol width; --goppa-k is an alias)");
-    puts("  RM: --rm-m M --rm-r R (RM(R,M), length 2^M, dimension sum C(M,j), distance 2^(M-R))");
+    puts("  RM: --rm-m M --rm-r R [--rm-repeat N] (repeated RM(R,M), exact length and distance)");
     puts("AG curve options:");
     puts("  Hermite: --q Q (GF(q^2), n=q^3, g=q(q-1)/2)");
     puts("  Suzuki: --q Q=2^(2s+1), s>=1 (GF(q), n=q^2, g=q0(q-1), q0=2^s)");
@@ -159,11 +159,11 @@ static void usage(const char *p) {
 }
 int main(int argc,char **argv) {
     const char *curve=NULL, *inner_family="goppa";
-    unsigned q=0,a=0,b=0,mo=0,no=0,g=0,goppa_k=0,rm_m=0,rm_r=0;
+    unsigned q=0,a=0,b=0,mo=0,no=0,g=0,goppa_k=0,rm_m=0,rm_r=0,rm_repeat=1;
     unsigned mmin=8,mmax=8,nmin=64,nmax=255,tmin=1,tmax=8;
     unsigned Mmin=0,Mmax=0,top=100;
     double pc=-1.0,target=0.0;
-    int hpc=0,htarget=0,hmin=0,hmax=0,hm=0,hn=0,hg=0,ha=0,hb=0,hrmm=0,hrmr=0;
+    int hpc=0,htarget=0,hmin=0,hmax=0,hm=0,hn=0,hg=0,ha=0,hb=0,hrmm=0,hrmr=0,hrmrepeat=0;
     int i,stopped=0;
     for(i=1;i<argc;++i) {
 #define UOPT(S,V,F) if(!strcmp(argv[i],S)&&i+1<argc){F=pu(argv[++i],&V);if(!F)return 2;}
@@ -177,6 +177,7 @@ int main(int argc,char **argv) {
         else if((!strcmp(argv[i],"--goppa-k")||!strcmp(argv[i],"--inner-k"))&&i+1<argc) { if(!pu(argv[++i],&goppa_k)) return 2; }
         else if(!strcmp(argv[i],"--rm-m")&&i+1<argc) { if(!pu(argv[++i],&rm_m)) return 2; hrmm=1; }
         else if(!strcmp(argv[i],"--rm-r")&&i+1<argc) { if(!pu(argv[++i],&rm_r)) return 2; hrmr=1; }
+        else if(!strcmp(argv[i],"--rm-repeat")&&i+1<argc) { if(!pu(argv[++i],&rm_repeat)) return 2; hrmrepeat=1; }
         else if(!strcmp(argv[i],"--outer-k")&&i+1<argc) { if(!pu(argv[++i],&Mmin)) return 2; Mmax=Mmin; }
         else if(!strcmp(argv[i],"--outer-k-min")&&i+1<argc) { if(!pu(argv[++i],&Mmin)) return 2; }
         else if(!strcmp(argv[i],"--outer-k-max")&&i+1<argc) { if(!pu(argv[++i],&Mmax)) return 2; }
@@ -212,9 +213,9 @@ int main(int argc,char **argv) {
     if(!hmax && htarget) target_max=target;
     if(strcmp(inner_family,"goppa") && strcmp(inner_family,"alternant") && strcmp(inner_family,"rm")) { fputs("Inner family must be goppa, alternant or rm.\n",stderr); return 2; }
     if(!strcmp(inner_family,"rm")) {
-        if(!hrmm || !hrmr || rm_m<2 || rm_m>16 || rm_r>rm_m) { fputs("RM requires --rm-m M (2..16) and --rm-r R (0..M).\n",stderr); return 2; }
+        if(!hrmm || !hrmr || rm_m<2 || rm_m>16 || rm_r>rm_m || rm_repeat==0 || rm_repeat>65536U/(1U<<rm_m)) { fputs("RM requires --rm-m M (2..16), --rm-r R (0..M), and a valid --rm-repeat.\n",stderr); return 2; }
         mmin=mmax=rm_m; tmin=tmax=rm_r; nmin=nmax=(1U<<rm_m);
-    } else if(hrmm || hrmr) { fputs("--rm-m/--rm-r require --inner-family rm.\n",stderr); return 2; }
+    } else if(hrmm || hrmr || hrmrepeat) { fputs("--rm-m/--rm-r/--rm-repeat require --inner-family rm.\n",stderr); return 2; }
     if(!strcmp(curve,"rs")) {
         if(!mo || !no || mo>16 || no>((1U<<mo)-1U)) { fputs("RS requires --outer-m (1..16), --outer-n <= 2^m-1.\n",stderr); return 2; }
         g=0;
@@ -275,7 +276,7 @@ int main(int argc,char **argv) {
     if(!strcmp(curve,"bbgs")) printf("# BBGS: q=%u; n,g,field degree supplied; curve existence/point count not certified\n",q);
     if(!strcmp(curve,"suzuki")) { unsigned e=log2u(q),q0=1U<<((e-1U)/2U); printf("# Suzuki: y^q+y=x^q0(x^q+x), q=%u, q0=%u, n=q^2=%u, g=q0(q-1)=%u\n",q,q0,no,g); }
     if(!strcmp(curve,"rs")) printf("# RS/GRS: GF(2^%u), n=%u, k searched in [%u,%u], d=n-k+1\n",mo,no,Mmin,Mmax);
-    puts("rank,inner_family,m,n,t,k_lower,k_inner_selected,k_inner_min_required,d_inner_lower,outer_family,outer_curve,outer_m,n_outer,g,M_or_k,k_outer,d_outer_lower,concat_n_bits,concat_k_selected,concat_d_lower,log2_DFR_upper,rate");
+    puts("rank,inner_family,m,n,t,k_lower,k_inner_selected,k_inner_min_required,d_inner_lower,outer_family,outer_curve,outer_m,n_outer,g,M_or_k,k_outer,d_outer_lower,concat_n_bits,concat_k_selected,concat_d_lower,log2_DFR_upper,rate,rm_repeat");
     for(unsigned mi=mmin;mi<=mmax&&!stopped;++mi) {
         unsigned maxfield=(1U<<mi);
         unsigned ni_last=nmax<maxfield?nmax:maxfield;
@@ -283,7 +284,7 @@ int main(int argc,char **argv) {
             for(unsigned ti=tmin;ti<=tmax&&!stopped;++ti) {
                 unsigned long long mt=(unsigned long long)mi*ti;
                 unsigned long long ki;
-                unsigned di, radius, selected_k;
+                unsigned di, radius, selected_k, inner_n=ni;
                 double lp;
                 if(!strcmp(inner_family,"rm")) {
                     unsigned j, comb=1U, dim=1U;
@@ -293,7 +294,8 @@ int main(int argc,char **argv) {
                         dim+=comb;
                     }
                     ki=dim;
-                    di=1U<<(mi-ti);
+                    inner_n=ni*rm_repeat;
+                    di=(1U<<(mi-ti))*rm_repeat;
                 } else {
                     if(ti>(!strcmp(inner_family,"goppa")?(ni-1U)/2U:ni-1U)) continue;
                     if(mt>=ni || ni>(1U<<mi)-(unsigned)ti) continue;
@@ -304,7 +306,7 @@ int main(int argc,char **argv) {
                 /* Default to the smallest inner dimension that can carry one outer symbol. */
                 selected_k=goppa_k?goppa_k:mo;
                 if(selected_k>ki || selected_k<mo) continue;
-                lp=binom_tail(ni,radius,pc);
+                lp=binom_tail(inner_n,radius,pc);
                 for(unsigned M=Mmin;M<=Mmax;++M) {
                     unsigned ko,d;
                     if(!strcmp(curve,"rs")) { ko=M; d=no-ko+1U; }
@@ -313,7 +315,7 @@ int main(int argc,char **argv) {
                     if(ko==0||ko>no||d<1||d>no-ko+1U) continue;
                     if(tests>=MAX_TESTS||(unsigned long)no*d>MAX_CELLS-cells){stopped=1;break;}
                     ++tests; cells+=(unsigned long)no*d;
-                    r.mi=mi;r.ni=ni;r.t=ti;r.ki=(unsigned)ki;r.ksi=selected_k;r.di=di;r.radius=radius;r.mo=mo;r.no=no;
+                    r.mi=mi;r.ni=inner_n;r.t=ti;r.repeat=(!strcmp(inner_family,"rm"))?rm_repeat:1U;r.ki=(unsigned)ki;r.ksi=selected_k;r.di=di;r.radius=radius;r.mo=mo;r.no=no;
                     r.M=M;r.ko=ko;r.d=d;r.logdfr=outer_tail(no,d,lp);
                     if(!add_result(r)){stopped=1;break;}
                 }
@@ -323,10 +325,10 @@ int main(int argc,char **argv) {
     if(nresults>1U) qsort(results,nresults,sizeof(results[0]),cmp_result);
     for(i=0;i<(int)nresults&&i<(int)top;++i) {
         Result *r=&results[i];
-        printf("%d,%s,%u,%u,%u,%u,%u,%u,>=%u,%s,%s,%u,%u,%u,%u,%u,>=%u,%u,%u,%u,%.12g,%.12g\n",
+        printf("%d,%s,%u,%u,%u,%u,%u,%u,>=%u,%s,%s,%u,%u,%u,%u,%u,>=%u,%u,%u,%u,%.12g,%.12g,%u\n",
           i+1,inner_family,r->mi,r->ni,r->t,r->ki,r->ksi,r->mo,r->di,strcmp(curve,"rs")?"AG":"RS",curve,r->mo,r->no,g,r->M,r->ko,r->d,
           r->ni*r->no,r->mo*r->ko,r->di*r->d,r->logdfr,
-          result_rate(r));
+          result_rate(r),r->repeat);
     }
     fprintf(stderr,"tested=%lu candidates_meeting_all_constraints=%u displayed=%u\n",tests,nresults,nresults<top?nresults:top);
     if(stopped) fputs("Search stopped at safety/result limit; narrow the parameter ranges.\n",stderr);
@@ -334,7 +336,7 @@ int main(int argc,char **argv) {
     if(!strcmp(curve,"miura")||!strcmp(curve,"bbgs"))
         puts("# NOTE: caller-supplied curve n,g/field parameters are not independently certified.");
     puts("# DFR is a conservative BDD upper bound; default inner dimension is m_outer, using a subcode (not coordinate shortening).");
-    if(!strcmp(inner_family,"rm")) puts("# RM inner: exact parameters [2^m, sum_{j=0}^r C(m,j), 2^(m-r)]; parent-code BDD radius with subcode-membership check assumed.");
+    if(!strcmp(inner_family,"rm")) puts("# RM inner: repeated exact parameters [repeat*2^m, sum_{j=0}^r C(m,j), repeat*2^(m-r)]; parent-code BDD radius with subcode-membership check assumed.");
     puts("# No codewords or finite-field objects are constructed; Miura/BBGS curve inputs are not independently certified.");
     return stopped?1:0;
 }
