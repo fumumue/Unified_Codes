@@ -10374,7 +10374,7 @@ static int compare_rm_goppa(void) {
     for (int r = 0; r < m; ++r) {
       int d = 1 << (m-r);
       int t = (d-1)/2;
-      if (t < 1 || t > ET_PMAXD/4 || n <= 2*t) continue;
+      if (t <= 1 || t > ET_PMAXD/4 || n <= 2*t) continue; /* t=1 excludes one support point */
       BinCode *R = bc_rm(r,m);
       char spec[64];
       snprintf(spec,sizeof spec,"goppa:%d:%d:%d",m,t,n);
