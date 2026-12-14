@@ -8583,6 +8583,60 @@ static void altc_build(AltCode *A) {
   free(piv);
   free(isp);
 }
+/* Exact dimension after fixing coordinates [keep,n) to zero.
+ * The rows of A->gen form a basis of the parent code.  The shortened
+ * subcode is the kernel of projection onto the deleted coordinates:
+ * k_short = k - rank_GF(2)(G_deleted). */
+static int altc_shortened_dimension_prefix(const AltCode *A, int keep) {
+  if (!A || keep < 1 || keep >= A->n)
+    return -1;
+  const int rows = A->n - keep;
+  const int kw = (A->k + 63) / 64;
+  const int gw = A->W;
+  uint64_t *M = calloc((size_t)rows * (size_t)kw, sizeof(uint64_t));
+  if (!M)
+    die("out of memory computing shortened dimension");
+  for (int r = 0; r < rows; ++r) {
+    const int pos = keep + r;
+    for (int u = 0; u < A->k; ++u) {
+      const uint64_t *g = A->gen + (size_t)u * (size_t)gw;
+      if ((g[pos / 64] >> (pos % 64)) & 1ULL)
+        M[(size_t)r * (size_t)kw + (size_t)(u / 64)] |=
+            1ULL << (u % 64);
+    }
+  }
+  int rank = 0;
+  for (int c = 0; c < A->k && rank < rows; ++c) {
+    const int cw = c / 64;
+    const uint64_t mask = 1ULL << (c % 64);
+    int pivot = rank;
+    while (pivot < rows &&
+           !(M[(size_t)pivot * (size_t)kw + (size_t)cw] & mask))
+      ++pivot;
+    if (pivot == rows)
+      continue;
+    if (pivot != rank) {
+      for (int w = cw; w < kw; ++w) {
+        uint64_t tmp = M[(size_t)pivot * (size_t)kw + (size_t)w];
+        M[(size_t)pivot * (size_t)kw + (size_t)w] =
+            M[(size_t)rank * (size_t)kw + (size_t)w];
+        M[(size_t)rank * (size_t)kw + (size_t)w] = tmp;
+      }
+    }
+    for (int q = rank + 1; q < rows; ++q) {
+      uint64_t *row = M + (size_t)q * (size_t)kw;
+      if (row[cw] & mask) {
+        const uint64_t *pr = M + (size_t)rank * (size_t)kw;
+        for (int w = cw; w < kw; ++w)
+          row[w] ^= pr[w];
+      }
+    }
+    ++rank;
+  }
+  free(M);
+  return A->k - rank;
+}
+
 static void altc_encode(const AltCode *A, const uint8_t *msg, uint8_t *cw) {
   int W = A->W;
   uint64_t *acc = calloc((size_t)W, sizeof(uint64_t));
@@ -9979,6 +10033,7 @@ static void usage(void) {
       "goppa/alt/grs/rank)\n"
       "  --k k           dimension (grs, rank, concat outer code)\n"
       "  --t t           correction capability (bch, goppa = deg g, alt)\n"
+      "  --shorten-prefix N  goppa: fix coordinates [N,n) to zero; report exact dimension\n"
       "  --r r           Reed-Muller order: RM(r,m), length 2^m     (default 2)\n"
       "  --b b           first zero beta^b of the BCH code   (default 1)\n"
       "  --ext           golay: extended [24,12,8] code\n"
@@ -10026,7 +10081,7 @@ int codes_run(int argc, char **argv) {
   int no_errors = 0;
   int m = 0, len = -1, k = -1, t = -1, b = 1, nerr = -1, nera = 0, trials = 1,
       verbose = 0, showv = 0, only_list = 0, iters = 8, ext = 0, shuffle = 0,
-      randv = 0, rmr = 2;
+      randv = 0, rmr = 2, shorten_prefix = -1;
   unsigned poly = 0, seed = 1;
   for (int i = 1; i < argc; ++i) {
     if (!strcmp(argv[i], "--code") && i + 1 < argc)
@@ -10041,6 +10096,8 @@ int codes_run(int argc, char **argv) {
       k = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--t") && i + 1 < argc)
       t = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--shorten-prefix") && i + 1 < argc)
+      shorten_prefix = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--r") && i + 1 < argc)
       rmr = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--b") && i + 1 < argc)
@@ -10130,6 +10187,24 @@ int codes_run(int argc, char **argv) {
     else
       printf("# code: %s, dimension k=%d, corrects t=%d errors%s\n", B->name,
              B->k, B->t, B->kind == BC_ALT ? " (+ erasures: 2e+s <= 2t)" : "");
+    if (shorten_prefix >= 0) {
+      if (B->kind != BC_GOPPA || !B->alt)
+        die("--shorten-prefix is currently supported only for --code goppa");
+      if (shorten_prefix < 1 || shorten_prefix >= B->n)
+        die("--shorten-prefix must be in 1..%d", B->n - 1);
+      int ks = altc_shortened_dimension_prefix(B->alt, shorten_prefix);
+      printf("# shortening: retain prefix [0,%d), set suffix [%d,%d) to zero\\n",
+             shorten_prefix, shorten_prefix, B->n);
+      printf("# exact shortened binary dimension: k_short=%d (parent k=%d; "
+             "deleted coordinates=%d)\\n",
+             ks, B->k, B->n - shorten_prefix);
+      printf("# distance lower bound retained: d_short >= %d; "
+             "Patterson guaranteed radius t=%d\\n",
+             B->dmin, B->t);
+      printf("# note: dimension is exact for this generated parent code and "
+             "this coordinate order; encoder/decoder remain unshortened.\\n");
+      return 0;
+    }
     if (only_list)
       return 0;
     if (input_path) {
