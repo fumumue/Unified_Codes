@@ -10703,6 +10703,8 @@ static void unified_usage(void) {
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--compare-rm-goppa"))
     return compare_rm_goppa();
+  if (argc == 2 && !strcmp(argv[1], "--concat-compare-params"))
+    return concat_compare_params();
   if (argc > 1 && !strcmp(argv[1], "--dfr"))
     return dfx_run(argc - 1, argv + 1);
   int fam = 0; /* 0=AG, 1=classical */
