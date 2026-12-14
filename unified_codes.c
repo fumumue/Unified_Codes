@@ -10372,13 +10372,135 @@ static int concat_compare_params(void) {
 
 static int concat_compare_params(void);
 
+/* ================= RM vs binary Goppa rate comparison ================== */
+/*
+ * Same block length n and same guaranteed correction weight t.
+ *
+ * RM:
+ *   n = 2^m
+ *   d = 2^(m-r)
+ *   t = floor((d-1)/2)
+ *   k is exact.
+ *
+ * Binary Goppa:
+ *   degree(g) = t
+ *   d_min >= 2t+1
+ *   k >= n-m*t
+ *
+ * kG_actual is the exact dimension of the constructed instance.
+ * kG_lower is the theoretical dimension lower bound.
+ */
+
+static int compare_rm_goppa(void) {
+  puts("# RM vs binary Goppa: equal n and equal guaranteed correction weight");
+  puts("# RM dimension: exact");
+  puts("# Goppa dimension: theoretical lower bound and constructed exact value");
+  puts("# Goppa guaranteed rate = (n-m*t)/n");
+  puts("# Goppa dimension surplus = kG_actual - kG_lower");
+  puts("");
+  puts("# m r n t kRM R_RM kG_lower R_G_lower"
+       " kG_actual R_G_actual surplus guaranteed_winner actual_winner");
+
+  int count = 0;
+  int rm_guaranteed_wins = 0;
+  int gp_guaranteed_wins = 0;
+  int guaranteed_ties = 0;
+  int actual_rm_wins = 0;
+  int actual_gp_wins = 0;
+  int actual_ties = 0;
+
+  for (int m = 3; m <= 12; ++m) {
+    const int n = 1 << m;
+
+    for (int r = 0; r < m; ++r) {
+      const int d = 1 << (m-r);
+      const int t = (d-1)/2;
+
+      if (t <= 1 || t > ET_PMAXD/4 || n <= 2*t)
+        continue;
+
+      /*
+       * A positive theoretical dimension lower bound is required
+       * for this guaranteed-rate comparison.
+       */
+      const int kg_lower = n - m*t;
+      if (kg_lower <= 0)
+        continue;
+
+      BinCode *R = bc_rm(r, m);
+
+      char spec[64];
+      snprintf(spec, sizeof spec, "goppa:%d:%d:%d", m, t, n);
+
+      BinCode *G = bc_parse(spec, 0);
+
+      const double rr = (double)R->k / n;
+      const double rg_lower = (double)kg_lower / n;
+      const double rg_actual = (double)G->k / n;
+      const int surplus = G->k - kg_lower;
+
+      const char *gw =
+          kg_lower > R->k ? "GOPPA" :
+          kg_lower < R->k ? "RM" : "TIE";
+
+      const char *aw =
+          G->k > R->k ? "GOPPA" :
+          G->k < R->k ? "RM" : "TIE";
+
+      if (kg_lower > R->k)
+        ++gp_guaranteed_wins;
+      else if (kg_lower < R->k)
+        ++rm_guaranteed_wins;
+      else
+        ++guaranteed_ties;
+
+      if (G->k > R->k)
+        ++actual_gp_wins;
+      else if (G->k < R->k)
+        ++actual_rm_wins;
+      else
+        ++actual_ties;
+
+      printf("%d %d %d %d %d %.9f %d %.9f"
+             " %d %.9f %d %s %s\n",
+             m, r, n, t,
+             R->k, rr,
+             kg_lower, rg_lower,
+             G->k, rg_actual,
+             surplus, gw, aw);
+
+      ++count;
+    }
+  }
+
+  puts("");
+  puts("# Summary");
+  printf("# valid parameter rows: %d\n", count);
+
+  puts("# Guaranteed-rate comparison (Goppa lower bound vs exact RM):");
+  printf("# RM wins: %d\n", rm_guaranteed_wins);
+  printf("# Goppa wins: %d\n", gp_guaranteed_wins);
+  printf("# Ties: %d\n", guaranteed_ties);
+
+  puts("# Constructed-instance comparison (actual Goppa dimension vs RM):");
+  printf("# RM wins: %d\n", actual_rm_wins);
+  printf("# Goppa wins: %d\n", actual_gp_wins);
+  printf("# Ties: %d\n", actual_ties);
+
+  puts("# Note: rows with n-m*t <= 0 are excluded.");
+  puts("# Goppa actual dimension is exact for the generated polynomial.");
+  puts("# Goppa lower bound is independent of the particular polynomial.");
+
+  return 0;
+}
+
 /* ================= RM vs binary Goppa rate crossover =================== */
 /*
  * Equal n=2^m and equal guaranteed error weight t.
  * Goppa k is the exact rank for the generated irreducible polynomial;
  * n-m*t is the standard lower bound, not an exact dimension in general.
  */
-static int compare_rm_goppa(void) {
+static int compare_rm_goppa_old(void) {
   puts("# RM vs binary Goppa: same block length n and same guaranteed error weight t");
   puts("# Goppa uses the existing constructor and one generated irreducible polynomial per row.");
   puts("# kG_actual is exact for that instance; kG_lower=n-m*t is only a lower bound.");
@@ -10388,7 +10510,10 @@ static int compare_rm_goppa(void) {
     for (int r = 0; r < m; ++r) {
       int d = 1 << (m-r);
       int t = (d-1)/2;
-      if (t <= 1 || t > ET_PMAXD/4 || n <= 2*t) continue; /* t=1 excludes one support point */
+      if (t <= 1 || t > ET_PMAXD/4 ||
+    n <= 2*t || n <= m*t)
+    continue;
+      //if (t <= 1 || t > ET_PMAXD/4 || n <= 2*t) continue; /* t=1 excludes one support point */
       BinCode *R = bc_rm(r,m);
       char spec[64];
       snprintf(spec,sizeof spec,"goppa:%d:%d:%d",m,t,n);
@@ -10408,6 +10533,149 @@ static int compare_rm_goppa(void) {
 
 /* ================= unified command dispatcher ============================ */
 /* ================= unified command dispatcher ============================ */
+/* ================= --dfr : decoding failure rate of concatenated codes =====
+ *   inner : bounded-distance decoder (binary Goppa + Patterson corrects t=deg g)
+ *   outer : Hermitian code (d >= n1-m, k1 = m-g+1) or MDS (RS) code
+ *   channel: BSC(p), or give the inner block error probability with --ps.
+ *     p_s = P[Bin(n2,p) > t2],   DFR = P[Bin(n1,p_s) > t1]
+ *   Assumes independent blocks; inner miscorrection is counted as a symbol
+ *   error. Real schemes (e.g. HQC) need the spec's correction for dependence.
+ *   Example:
+ *     unified_codes --dfr --p 0.08 --inner-goppa 6 9 64 --outer-herm 8 512
+ *     unified_codes --dfr --p 0.02 --inner-goppa 6 3 24 --outer-herm 8 84 --k1 31
+ *     unified_codes --dfr --ps 0.01 --outer-mds 46 16
+ * ========================================================================== */
+#define DFX_LN2 0.69314718055994530942L
+static long double dfx_lbinom(int n, int k) {
+  return lgammal((long double)n + 1) - lgammal((long double)k + 1) -
+         lgammal((long double)(n - k) + 1);
+}
+/* ln P[Bin(n,p) > t], computed in the log domain (safe far below 2^-128) */
+static long double dfx_ln_tail(int n, int t, long double p) {
+  if (t < 0) return 0.0L;
+  if (t >= n || p <= 0.0L) return -INFINITY;
+  if (p >= 1.0L) return 0.0L;
+  long double lp = logl(p), lq = log1pl(-p), mx = -INFINITY, s = 0.0L;
+  int cnt = n - t;
+  long double *a = (long double *)malloc(sizeof(long double) * (size_t)cnt);
+  if (!a) { fprintf(stderr, "out of memory\n"); exit(2); }
+  for (int i = t + 1; i <= n; i++) {
+    long double v = dfx_lbinom(n, i) + i * lp + (n - i) * lq;
+    a[i - t - 1] = v;
+    if (v > mx) mx = v;
+  }
+  for (int i = 0; i < cnt; i++) s += expl(a[i] - mx);
+  free(a);
+  return mx + logl(s);
+}
+static void dfx_usage(void) {
+  puts("unified_codes --dfr (--p P | --ps PS)");
+  puts("              (--inner-goppa M T N2 | --inner-t N2 T2)");
+  puts("              (--outer-herm Q [N1] [--k1 K1] | --outer-mds N1 K1)");
+  puts("              [--target BITS (default 128)] [--all]");
+  puts("  --p P                BSC bit error rate");
+  puts("  --ps PS              inner block (symbol) error probability, instead of --p");
+  puts("  --inner-goppa M T N2 binary Goppa over GF(2^M), deg g=T, length N2 (k2>=N2-M*T)");
+  puts("  --inner-t N2 T2      any bounded-distance inner code correcting T2 of N2 bits");
+  puts("  --outer-herm Q [N1]  Hermitian code over GF(Q^2), Q=2^r, N1<=Q^3 (default Q^3)");
+  puts("  --k1 K1              evaluate this single Hermitian dimension (m=K1+g-1)");
+  puts("  --outer-mds N1 K1    MDS (RS) code [N1,K1,N1-K1+1]");
+  puts("  --target BITS        search the largest k1 with DFR <= 2^-BITS");
+  puts("  --all                print every Hermitian dimension");
+}
+static int dfx_run(int argc, char **argv) {
+  long double p = -1.0L, ps_direct = -1.0L;
+  int n2 = 0, t2 = 0, gm = 0, herm = 0, mds = 0, all = 0;
+  int q = 0, n1 = 0, k1 = 0, k1_req = -1, target = 128;
+  for (int i = 1; i < argc; i++) {
+    if (!strcmp(argv[i], "--p") && i + 1 < argc) p = strtold(argv[++i], NULL);
+    else if (!strcmp(argv[i], "--ps") && i + 1 < argc) ps_direct = strtold(argv[++i], NULL);
+    else if (!strcmp(argv[i], "--inner-goppa") && i + 3 < argc) {
+      gm = atoi(argv[++i]); t2 = atoi(argv[++i]); n2 = atoi(argv[++i]);
+    } else if (!strcmp(argv[i], "--inner-t") && i + 2 < argc) {
+      n2 = atoi(argv[++i]); t2 = atoi(argv[++i]);
+    } else if (!strcmp(argv[i], "--outer-herm") && i + 1 < argc) {
+      herm = 1; q = atoi(argv[++i]);
+      if (i + 1 < argc && argv[i + 1][0] != '-') n1 = atoi(argv[++i]);
+    } else if (!strcmp(argv[i], "--outer-mds") && i + 2 < argc) {
+      mds = 1; n1 = atoi(argv[++i]); k1 = atoi(argv[++i]);
+    } else if (!strcmp(argv[i], "--k1") && i + 1 < argc) k1_req = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--target") && i + 1 < argc) target = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--all")) all = 1;
+    else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { dfx_usage(); return 0; }
+    else { fprintf(stderr, "unknown --dfr option: %s\n", argv[i]); dfx_usage(); return 2; }
+  }
+  if ((p < 0 && ps_direct < 0) || (!herm && !mds) || (ps_direct < 0 && n2 <= 0)) {
+    dfx_usage();
+    return 2;
+  }
+  if (gm > 0) {
+    if (gm > 30 || n2 > (1 << gm)) {
+      fprintf(stderr, "error: N2=%d > 2^M\n", n2);
+      return 2;
+    }
+    printf("inner: binary Goppa m=%d t=%d n2=%d, k2>=%d, d>=%d (t/n2=%.3f)\n", gm, t2,
+           n2, n2 - gm * t2, 2 * t2 + 1, (double)t2 / n2);
+  } else if (n2 > 0) {
+    printf("inner: bounded distance n2=%d t2=%d\n", n2, t2);
+  }
+  long double ps = ps_direct >= 0 ? ps_direct : expl(dfx_ln_tail(n2, t2, p));
+  if (mds) {
+    int t1 = (n1 - k1) / 2;
+    printf("p_s=%.6Le\nouter: MDS [%d,%d,%d] t1=%d\nlog2(DFR)=%.2Lf\n", ps, n1, k1,
+           n1 - k1 + 1, t1, dfx_ln_tail(n1, t1, ps) / DFX_LN2);
+    return 0;
+  }
+  int r = 0;
+  while ((1 << r) < q && r < 12) r++;
+  if (q < 2 || (1 << r) != q) { fprintf(stderr, "error: Q must be a power of 2\n"); return 2; }
+  int g = q * (q - 1) / 2, nmax = q * q * q, bits = 2 * r;
+  if (n1 <= 0) n1 = nmax;
+  if (n1 > nmax) { fprintf(stderr, "error: N1=%d > Q^3=%d\n", n1, nmax); return 2; }
+  printf("outer: Hermitian GF(2^%d) q=%d n1=%d genus=%d, %d bits/symbol\n", bits, q, n1, g, bits);
+  if (gm > 0 && n2 - gm * t2 < bits)
+    printf("warning: inner k2>=%d may be below %d bits/symbol\n", n2 - gm * t2, bits);
+  printf("p_s (inner block error) = %.6Le (log2 = %.2Lf)\n", ps, logl(ps) / DFX_LN2);
+  printf("total length n1*n2 = %d bits\n\n", n1 * n2);
+  if (k1_req >= 0) {
+    int m = k1_req + g - 1;
+    if (k1_req < 1 || m < 2 * g - 1 || m >= n1) {
+      fprintf(stderr, "error: need 1<=k1 and 2g-1<=m=k1+g-1<n1 (k1 in [%d,%d])\n", g, n1 - g);
+      return 2;
+    }
+    int t1 = (n1 - m - 1) / 2;
+    long double l2 = dfx_ln_tail(n1, t1, ps) / DFX_LN2;
+    printf("k1=%d m=%d t1=%d d>=%d: info %d bits, rate %.5f, log2(DFR)=%.2Lf  %s\n", k1_req,
+           m, t1, n1 - m, k1_req * bits, (double)(k1_req * bits) / ((double)n1 * n2), l2,
+           l2 <= -(long double)target ? "[meets target]" : "[misses target]");
+    return 0;
+  }
+  int best_m = -1;
+  if (all) printf("%6s %6s %5s %9s %8s %10s\n", "m", "k1", "t1", "info", "rate", "log2DFR");
+  for (int m = 2 * g - 1; m < n1; m++) {
+    int k = m - g + 1, t1 = (n1 - m - 1) / 2;
+    long double l2 = dfx_ln_tail(n1, t1, ps) / DFX_LN2;
+    if (all)
+      printf("%6d %6d %5d %9d %8.5f %10.2Lf\n", m, k, t1, k * bits,
+             (double)(k * bits) / ((double)n1 * n2), l2);
+    if (l2 <= -(long double)target) best_m = m;
+  }
+  if (best_m < 0) {
+    printf("no Hermitian dimension reaches DFR<=2^-%d (lower p_s or raise t1)\n", target);
+    return 0;
+  }
+  int k = best_m - g + 1, t1 = (n1 - best_m - 1) / 2;
+  printf("largest k1 with DFR<=2^-%d: m=%d k1=%d t1=%d d>=%d\n", target, best_m, k, t1,
+         n1 - best_m);
+  printf("  info %d bits, rate %.5f, log2(DFR)=%.2Lf\n", k * bits,
+         (double)(k * bits) / ((double)n1 * n2), dfx_ln_tail(n1, t1, ps) / DFX_LN2);
+  if (n1 <= (1 << bits))
+    printf("  (an RS code over the same field with the same t1 would have k1=%d)\n", n1 - 2 * t1);
+  else
+    printf("  (n1=%d > 2^%d: no RS/MDS code of this length over the same field)\n", n1, bits);
+  return 0;
+}
+
 static void unified_usage(void) {
   puts("unified_codes [--family ag|classical] [options] [seed]");
   puts("\nFAMILIES");
@@ -10416,6 +10684,8 @@ static void unified_usage(void) {
   puts("              GRS, Gabidulin(rank), product, and concatenated codes");
   puts("\nCOMPARISON");
   puts("  --compare-rm-goppa   Compare RM and binary Goppa at equal n and t");
+  puts("  --dfr ...            Decoding failure rate (DFR) of an inner x outer concatenated code");
+  puts("                       (see: unified_codes --dfr --help)");
   puts("\nHELP");
   puts("  --concat-compare-params   Print RMRS/GolayRS/BBGS-Goppa design-bound comparison");
   puts("  --help                    Show this overview");
@@ -10433,6 +10703,8 @@ static void unified_usage(void) {
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--compare-rm-goppa"))
     return compare_rm_goppa();
+  if (argc > 1 && !strcmp(argv[1], "--dfr"))
+    return dfx_run(argc - 1, argv + 1);
   int fam = 0; /* 0=AG, 1=classical */
   int first = 1;
   if (argc > 1 && !strcmp(argv[1], "--family")) {
