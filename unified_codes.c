@@ -10358,6 +10358,40 @@ static int concat_compare_params(void) {
 
 static int concat_compare_params(void);
 
+/* ================= RM vs binary Goppa rate crossover =================== */
+/*
+ * Equal n=2^m and equal guaranteed error weight t.
+ * Goppa k is the exact rank for the generated irreducible polynomial;
+ * n-m*t is the standard lower bound, not an exact dimension in general.
+ */
+static int compare_rm_goppa(void) {
+  puts("# RM vs binary Goppa: same block length n and same guaranteed error weight t");
+  puts("# Goppa uses the existing constructor and one generated irreducible polynomial per row.");
+  puts("# kG_actual is exact for that instance; kG_lower=n-m*t is only a lower bound.");
+  puts("# m r n t kRM R_RM kG_actual R_G_actual kG_lower R_G_lower winner");
+  for (int m = 3; m <= 12; ++m) {
+    int n = 1 << m;
+    for (int r = 0; r < m; ++r) {
+      int d = 1 << (m-r);
+      int t = (d-1)/2;
+      if (t < 1 || t > ET_PMAXD/4 || n <= 2*t) continue;
+      BinCode *R = bc_rm(r,m);
+      char spec[64];
+      snprintf(spec,sizeof spec,"goppa:%d:%d:%d",m,t,n);
+      BinCode *G = bc_parse(spec,0);
+      int kg_lower=n-m*t;
+      if (kg_lower<0) kg_lower=0;
+      const char *winner=G->k>R->k ? "GOPPA" : G->k<R->k ? "RM" : "TIE";
+      printf("%d %d %d %d %d %.9f %d %.9f %d %.9f %s\n",
+             m,r,n,t,R->k,(double)R->k/n,G->k,(double)G->k/n,
+             kg_lower,(double)kg_lower/n,winner);
+    }
+  }
+  puts("# Caution: the exact Goppa dimension may depend on the generated polynomial.");
+  puts("# Repeat with different seeds/polynomials before treating a crossover as stable.");
+  return 0;
+}
+
 /* ================= unified command dispatcher ============================ */
 /* ================= unified command dispatcher ============================ */
 static void unified_usage(void) {
@@ -10366,6 +10400,8 @@ static void unified_usage(void) {
   puts("  ag          Algebraic-geometry codes (default; BBGS/Hermitian/Suzuki/custom)");
   puts("  classical   BCH, Golay, Goppa, alternant, Reed-Muller, Hadamard,");
   puts("              GRS, Gabidulin(rank), product, and concatenated codes");
+  puts("\nCOMPARISON");
+  puts("  --compare-rm-goppa   Compare RM and binary Goppa at equal n and t");
   puts("\nHELP");
   puts("  --concat-compare-params   Print RMRS/GolayRS/BBGS-Goppa design-bound comparison");
   puts("  --help                    Show this overview");
@@ -10381,6 +10417,8 @@ static void unified_usage(void) {
   puts("\nFor the full option list, use --help-all or select a family above.");
 }
 int main(int argc, char **argv) {
+  if (argc == 2 && !strcmp(argv[1], "--compare-rm-goppa"))
+    return compare_rm_goppa();
   int fam = 0; /* 0=AG, 1=classical */
   int first = 1;
   if (argc > 1 && !strcmp(argv[1], "--family")) {
