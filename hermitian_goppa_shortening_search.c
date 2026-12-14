@@ -28,7 +28,7 @@
 #define MAX_WORK 200000000ULL
 
 typedef struct {
-    unsigned ni, t, ki;
+    unsigned ni, t, ki, di;
     unsigned no, removed, a, ko, d;
     unsigned long long N, K;
     double logdfr, rate;
@@ -182,7 +182,7 @@ static void usage(const char *p) {
 int main(int argc, char **argv) {
     unsigned ni0=4096, ni1=4096, nis=1, t0=1, t1=300, ts=1;
     unsigned no0=8192, no1=8192, nos=1, as=1;
-    unsigned i, j, n, t, a, step, outer_step;
+    unsigned i, j, n, t, a;
     double p=-1.0;
     int havep=0;
     for (i=1; i<(unsigned)argc; ++i) {
