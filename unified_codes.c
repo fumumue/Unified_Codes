@@ -10292,7 +10292,8 @@ static void unified_usage(void) {
   puts("  classical   BCH, Golay, Goppa, alternant, Reed-Muller, Hadamard,");
   puts("              GRS, Gabidulin(rank), product, and concatenated codes");
   puts("\nHELP");
-  puts("  --concat-compare-params   Print RMRS/GolayRS/BBGS-Goppa design-bound comparison");\n  puts("  --help                    Show this overview");
+  puts("  --concat-compare-params   Print RMRS/GolayRS/BBGS-Goppa design-bound comparison");
+  puts("  --help                    Show this overview");
   puts("  --help-all                Show the complete help for both families");
   puts("  --family ag --help        Show AG-code options");
   puts("  --family classical --help Show classical-code options");
