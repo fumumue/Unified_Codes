@@ -8048,7 +8048,7 @@ int noize_decode(int argc, char **argv, const uint16_t *received,
 typedef uint16_t fe;
 
 #define MAXM 12   /* GF(2^m), m <= 12 (fe is 16 bit)                      */
-#define ET_PMAXD 1100 /* maximum polynomial degree (EXTENSION_POINT)           */
+#define ET_PMAXD 1200 /* maximum polynomial degree (EXTENSION_POINT)           */
 
 static double now(void) {
   struct timespec ts;
