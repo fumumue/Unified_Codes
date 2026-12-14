@@ -257,7 +257,7 @@ int main(int argc, char **argv) {
                     unsigned radius=(d-1U)/2U;
                     Candidate c;
                     if (ko==0 || d==0) continue;
-                    c.ni=n; c.t=t; c.ki=ki;
+                    c.ni=n; c.t=t; c.ki=ki; c.di=di;
                     c.no=j; c.removed=removed; c.a=a; c.ko=ko; c.d=d;
                     c.N=(unsigned long long)n*j;
                     c.K=12ULL*ko;
