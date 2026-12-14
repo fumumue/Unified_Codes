@@ -20,6 +20,8 @@ jobs:
         run: make test-hermitian-goppa-search
       - name: Build unified_codes and DFR calculators
         run: make unified_codes concat_dfr concat_family_search hqc_rmrs_dfr moffet miura_c34_verify
+      - name: Verify exact Goppa prefix-shortening dimension
+        run: make test-goppa-shortening
       - name: Test concatenated error-generation models
         run: make test-concat-noise-models
       - name: Run matched-weight HQC1-shaped noise comparison
