@@ -36,6 +36,7 @@ typedef struct {
 
 static Candidate best[MAX_RESULTS];
 static unsigned nbest, topn = 20;
+static unsigned long long found;
 static unsigned long long work;
 static double target = -128.0;
 static int sort_rate = 1;
@@ -100,8 +101,8 @@ static int binom_tail_table(unsigned n, double logp, double *tail) {
     if (logp == -HUGE_VAL) {
         for (j = 0; j <= n; ++j) pmf[j] = -HUGE_VAL;
     } else if (logp >= 0.0) {
-        pmf[0] = -HUGE_VAL;
-        for (j = 1; j <= n; ++j) pmf[j] = 0.0;
+        for (j = 0; j <= n; ++j) pmf[j] = -HUGE_VAL;
+        pmf[n] = 0.0;
     } else {
         lp = logp;
         z = exp(logp * log(2.0));
@@ -138,6 +139,7 @@ static int better(const Candidate *a, const Candidate *b) {
 static void keep_candidate(Candidate c) {
     unsigned i, worst = 0;
     if (c.logdfr > target) return;
+    ++found;
     if (nbest < topn && nbest < MAX_RESULTS) {
         best[nbest++] = c;
         return;
