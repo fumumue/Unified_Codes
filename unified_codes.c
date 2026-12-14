@@ -10193,16 +10193,16 @@ int codes_run(int argc, char **argv) {
       if (shorten_prefix < 1 || shorten_prefix >= B->n)
         die("--shorten-prefix must be in 1..%d", B->n - 1);
       int ks = altc_shortened_dimension_prefix(B->alt, shorten_prefix);
-      printf("# shortening: retain prefix [0,%d), set suffix [%d,%d) to zero\\n",
+      printf("# shortening: retain prefix [0,%d), set suffix [%d,%d) to zero\n",
              shorten_prefix, shorten_prefix, B->n);
       printf("# exact shortened binary dimension: k_short=%d (parent k=%d; "
-             "deleted coordinates=%d)\\n",
+             "deleted coordinates=%d)\n",
              ks, B->k, B->n - shorten_prefix);
       printf("# distance lower bound retained: d_short >= %d; "
-             "Patterson guaranteed radius t=%d\\n",
+             "Patterson guaranteed radius t=%d\n",
              B->dmin, B->t);
       printf("# note: dimension is exact for this generated parent code and "
-             "this coordinate order; encoder/decoder remain unshortened.\\n");
+             "this coordinate order; encoder/decoder remain unshortened.\n");
       return 0;
     }
     if (only_list)
