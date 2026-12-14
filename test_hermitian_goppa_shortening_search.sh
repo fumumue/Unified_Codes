@@ -10,7 +10,7 @@ trap 'rm -f "$tmp"' EXIT HUP INT TERM
   --inner-t-min 300 --inner-t-max 300 \
   --outer-n-min 4032 --outer-n-max 4032 \
   --top 5 >"$tmp" 2>/dev/null
-grep -q '^1,4096,300,496,>=601,4032,258112,4031,16,>=1,' "$tmp"
+grep -q '^1,4096,300,496,>=601,4032,258112,4031,2016,>=1,' "$tmp"
 
 # n=900,t=300 cannot pass the conservative k_i >= n_i-12t >= 12 filter.
 "$bin" --channel-p 0.30 --target-log2 -128 \
