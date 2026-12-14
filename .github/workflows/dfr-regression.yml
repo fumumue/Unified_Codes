@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Compile and smoke-test Hermitian-Goppa shortening search
+      - name: Rebuild and verify Hermitian-Goppa search candidate records
         run: make test-hermitian-goppa-search
       - name: Build unified_codes and DFR calculators
         run: make unified_codes concat_dfr concat_family_search hqc_rmrs_dfr moffet miura_c34_verify
