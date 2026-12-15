@@ -8874,7 +8874,7 @@ static uint32_t *golay_table(void) {
 
 /* ================= unified binary code object ================= */
 static int g_fht = 0; /* -fht: RM(1,m) is decoded by the Walsh-Hadamard transform */
-typedef enum { BC_ALT = 0, BC_GOPPA = 1, BC_GOLAY = 2, BC_RM = 3, BC_HAD = 4 } BcKind;
+typedef enum { BC_ALT = 0, BC_GOPPA = 1, BC_GOLAY = 2, BC_RM = 3, BC_HAD = 4, BC_RMDUP = 5 } BcKind;
 typedef struct {
   char name[128];
   BcKind kind;
@@ -8898,6 +8898,40 @@ static BinCode *bc_from_alt(AltCode *A, const char *name, int t) {
   B->info = A->info;
   B->alt = A;
   return B;
+}
+static BinCode *bc_rm_duplicate(void) {
+  BinCode *B = calloc(1, sizeof *B);
+  if (!B) die("out of memory creating RM duplicate code");
+  B->kind = BC_RMDUP;
+  B->n = 384; B->k = 8; B->t = 95; B->dmin = 192;
+  snprintf(B->name, sizeof B->name, "3xRM(1,7)[384,8,192]");
+  B->info = malloc(sizeof(int) * 8);
+  if (!B->info) die("out of memory creating RM duplicate info map");
+  B->info[0] = 0;
+  for (int j = 1; j < 8; ++j) B->info[j] = 1 << (j - 1);
+  return B;
+}
+static int rmdup_decode(const uint8_t *rcv, uint8_t *out) {
+  int best = 0, bestabs = -1, bestcorr = 0, ties = 0;
+  for (int a = 0; a < 128; ++a) {
+    int corr = 0;
+    for (int x = 0; x < 128; ++x) {
+      int ones = rcv[x] + rcv[128+x] + rcv[256+x];
+      int vote = 3 - 2 * ones;
+      corr += (__builtin_parity((unsigned)(a & x)) ? -vote : vote);
+    }
+    int ab = corr < 0 ? -corr : corr;
+    if (ab > bestabs) { bestabs = ab; best = a; bestcorr = corr; ties = 1; }
+    else if (ab == bestabs) ++ties;
+  }
+  int a0 = bestcorr < 0;
+  int errors = 0;
+  for (int c = 0; c < 3; ++c) for (int x = 0; x < 128; ++x) {
+    uint8_t bit = (uint8_t)(a0 ^ __builtin_parity((unsigned)(best & x)));
+    out[c*128+x] = bit;
+    errors += bit != rcv[c*128+x];
+  }
+  return ties > 1 ? -1 : errors;
 }
 static BinCode *bc_golay(int ext) {
   BinCode *B = calloc(1, sizeof *B);
@@ -9077,7 +9111,12 @@ static BinCode *bc_had(int m) {
   return B;
 }
 static void bc_encode(const BinCode *B, const uint8_t *msg, uint8_t *cw) {
-  if (B->kind == BC_GOLAY) {
+  if (B->kind == BC_RMDUP) {
+    unsigned a = 0;
+    for (int j = 1; j < 8; ++j) a |= (unsigned)((msg[j] ^ msg[0]) & 1u) << (j - 1);
+    for (int c = 0; c < 3; ++c) for (int x = 0; x < 128; ++x)
+      cw[c*128+x] = (uint8_t)((msg[0] & 1u) ^ __builtin_parity(a & (unsigned)x));
+  } else if (B->kind == BC_GOLAY) {
     uint32_t m = 0;
     for (int j = 0; j < 12; ++j)
       m |= (uint32_t)(msg[j] & 1) << j;
@@ -9106,6 +9145,7 @@ static void bc_encode(const BinCode *B, const uint8_t *msg, uint8_t *cw) {
  * erasures are supported by BCH/alternant codes only. */
 static int bc_decode(const BinCode *B, const uint8_t *rcv, const uint8_t *era,
                      uint8_t *out) {
+  if (B->kind == BC_RMDUP) return rmdup_decode(rcv, out);
   if (B->kind == BC_GOLAY) {
     uint32_t v = 0;
     for (int i = 0; i < 23; ++i)
@@ -9148,6 +9188,8 @@ static BinCode *bc_parse(const char *spec, unsigned poly) {
   char name[128];
   if (!strcmp(tok[0], "golay"))
     return bc_golay(0);
+  if (!strcmp(tok[0], "rm-duplicate") || !strcmp(tok[0], "rmdup"))
+    return bc_rm_duplicate();
   if (!strcmp(tok[0], "golay24"))
     return bc_golay(1);
   if (!strcmp(tok[0], "had") && nt >= 2)
@@ -10062,10 +10104,11 @@ static void usage(void) {
       "  --no-errors     do not inject errors (file mode default)\n"
       "  --c1 spec --c2 spec   product code components (default bch:5:2 and "
       "c1)\n"
+      "  --outer rs|grs  concat: outer Reed-Solomon / GRS (default rs)\n"
       "  --inner spec    concat: inner binary code             (default "
       "golay)\n"
       "        specs:  bch:m:t[:n[:b]]  golay  golay24  goppa:m:t[:n]  "
-      "alt:m:n:t  rm:r:m  had:m\n"
+      "alt:m:n:t  rm:r:m  had:m  rm-duplicate\n"
       "  --iters N       product: maximal row/column sweeps  (default 8)\n"
       "  -fht            RM(1,m): ML decoding by the fast Walsh-Hadamard "
       "transform\n"
@@ -10082,8 +10125,8 @@ static void usage(void) {
       "  codes --code grs --m 8 --len 255 --k 223 --errors 10 --erasures 12\n"
       "  codes --code rank --m 8 --len 8 --k 4 --errors 2\n"
       "  codes --code product --c1 bch:5:2 --c2 golay --errors 8\n"
-      "  codes --code concat --m 12 --len 100 --k 60 --inner golay --errors "
-      "100");
+      "  codes --code concat --outer rs --m 12 --len 255 --k 223 --inner golay --errors 100\n"
+      "  codes --code concat --outer rs --m 8 --len 46 --k 16 --inner rm-duplicate --errors 500");
 }
 static int flag(const char *a, const char *name) {
   return a[0] == '-' && (!strcmp(a + 1, name) || (a[1] == '-' && !strcmp(a + 2, name)));
@@ -10457,7 +10500,7 @@ static int run_rs_golay_adapter(int trials,int errors,int burst,int use_burst,un
 }
 
 int codes_run(int argc, char **argv) {
-  const char *code = "bch", *c1 = "bch:5:2", *c2 = NULL, *inner = "golay";
+  const char *code = "bch", *c1 = "bch:5:2", *c2 = NULL, *inner = "golay", *outer = "rs";
   const char *input_path = NULL, *output_path = NULL;
   const char *input_format = "binary", *output_format = "screen";
   int no_errors = 0;
@@ -10510,6 +10553,8 @@ int codes_run(int argc, char **argv) {
       c2 = argv[++i];
     else if (!strcmp(argv[i], "--inner") && i + 1 < argc)
       inner = argv[++i];
+    else if (!strcmp(argv[i], "--outer") && i + 1 < argc)
+      outer = argv[++i];
     else if (!strcmp(argv[i], "--iters") && i + 1 < argc)
       iters = atoi(argv[++i]);
     else if (!strcmp(argv[i], "-n") && i + 1 < argc)
@@ -10676,6 +10721,9 @@ int codes_run(int argc, char **argv) {
     return 0;
   }
   if (!strcmp(code, "concat")) {
+    if (strcmp(outer, "rs") && strcmp(outer, "grs"))
+      die("unsupported --outer %s (supported: rs, grs)", outer);
+    if (!strcmp(outer, "grs")) randv = 1;
     int mm = m ? m : 12;
     GF *F = gf_new(mm, poly);
     BinCode *In = bc_parse(inner, poly);
@@ -10688,14 +10736,18 @@ int codes_run(int argc, char **argv) {
            randv ? "GRS" : "RS", no, ko, no - ko + 1, mm, In->name, In->k, mm);
     int Nbin = no * In->n, Kbin = ko * mm;
     int dbound = (no - ko + 1) * In->dmin;
-    printf("# binary length %d, binary dimension %d, d >= %d, guaranteed t >= %d\n",
-           Nbin, Kbin, dbound, (dbound - 1) / 2);
+    printf("# binary length %d, binary dimension %d, concatenated distance lower bound d >= %d\n",
+           Nbin, Kbin, dbound);
+    printf("# global minimum-distance BDD radius: %d (not automatically guaranteed by the serial inner-then-outer decoder for every error distribution)\n",
+           (dbound - 1) / 2);
     printf("# inner effective dimension: %d of %d (outer symbol width %d)\n",
            mm, In->k, mm);
     if (In->kind == BC_GOPPA)
       printf("# inner decoder: binary Goppa Euclidean/Patterson-style decoder, t=%d\n", In->t);
     else if (In->kind == BC_GOLAY)
       printf("# inner decoder: Golay bounded-distance decoder, t=%d\n", In->t);
+    else if (In->kind == BC_RMDUP)
+      printf("# inner decoder: joint 3-copy RM(1,7) correlation decoder, guaranteed radius=%d\n", In->t);
     if (nerr >= 0) {
       double wf = prange_log2_trials(Nbin, Kbin, nerr);
       if (isfinite(wf))
@@ -11089,6 +11141,8 @@ static void unified_usage(void) {
   puts("  --code repetition --len K --rep R --errors W -n N  binary repetition");
   puts("  --code rs-golay --errors W -n N  RS[255,223]+Golay, four interleaver variants");
   puts("  --code rs-golay --burst B -n N  same with a contiguous burst");
+  puts("  --code concat --outer rs --m 12 --len 255 --k 223 --inner golay  RS-Golay concatenation");
+  puts("  --code concat --outer rs --m 8 --len 46 --k 16 --inner rm-duplicate  RS-3xRM");
   puts("  --code rm --r 1 --m 8 -fht   RM(1,8), fast Walsh-Hadamard decoding");
   puts("  --code rm --r 2 --m 8        RM(2,8), majority decoding");
   puts("\nBUILD");
