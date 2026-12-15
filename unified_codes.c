@@ -20,6 +20,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include <stdint.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10088,6 +10089,373 @@ static int flag(const char *a, const char *name) {
   return a[0] == '-' && (!strcmp(a + 1, name) || (a[1] == '-' && !strcmp(a + 2, name)));
 }
 
+/* Imported standalone RS[255,223]+Golay simulator; symbols prefixed rg_. */
+#define rg_M 12
+#define rg_Q 4096
+#define rg_NN 4095
+#define rg_NRS 255
+#define rg_KRS 223
+#define rg_NSYM 32
+#define rg_NBITS 3060
+#define rg_GOLAY_N 23
+#define rg_GOLAY_K 12
+#define rg_NTX (rg_NRS*rg_GOLAY_N)
+#define rg_GOLAY_G 0xAE3u
+
+static uint16_t rg_gf_exp[2*rg_NN], rg_gf_log[rg_Q], rg_rs_gen[rg_NSYM+1];
+static uint32_t rg_golay_corr[2048];
+static uint32_t rg_rng_state=1;
+static uint32_t rg_rnd32(void){uint32_t x=rg_rng_state;x^=x<<13;x^=x>>17;x^=x<<5;return rg_rng_state=x;}
+static unsigned rg_pop32(uint32_t x){return (unsigned)__builtin_popcount(x);}
+static uint16_t rg_mul(uint16_t a,uint16_t b){if(!a||!b)return 0;return rg_gf_exp[rg_gf_log[a]+rg_gf_log[b]];}
+static uint16_t rg_divi(uint16_t a,uint16_t b){if(!a)return 0;if(!b){fprintf(stderr,"GF divide by zero\n");exit(2);}int z=(int)rg_gf_log[a]-(int)rg_gf_log[b];if(z<0)z+=rg_NN;return rg_gf_exp[z];}
+static uint16_t rg_pw_alpha(int p){p%=rg_NN;if(p<0)p+=rg_NN;return rg_gf_exp[p];}
+static int rg_gf_init(void){uint8_t seen[rg_Q]={0};uint16_t x=1;for(int i=0;i<rg_NN;i++){if(!x||seen[x])return 0;seen[x]=1;rg_gf_exp[i]=x;rg_gf_log[x]=i;x<<=1;if(x&0x1000)x^=0x1053;}if(x!=1)return 0;for(int i=rg_NN;i<2*rg_NN;i++)rg_gf_exp[i]=rg_gf_exp[i-rg_NN];return 1;}
+static void rg_rs_make_gen(void){uint16_t g[rg_NSYM+1]={1},tmp[rg_NSYM+1];int deg=0;for(int r=0;r<rg_NSYM;r++){memset(tmp,0,sizeof(tmp));uint16_t root=rg_pw_alpha(r+1);for(int j=0;j<=deg;j++){tmp[j]^=g[j];tmp[j+1]^=rg_mul(g[j],root);}deg++;memcpy(g,tmp,(size_t)(deg+1)*sizeof(uint16_t));}memcpy(rg_rs_gen,g,sizeof(rg_rs_gen));}
+static void rg_rs_encode(const uint16_t*msg,uint16_t*out){uint16_t work[rg_NRS];memcpy(out,msg,rg_KRS*sizeof(uint16_t));memset(out+rg_KRS,0,rg_NSYM*sizeof(uint16_t));memcpy(work,out,sizeof(work));for(int i=0;i<rg_KRS;i++){uint16_t c=work[i];if(c)for(int j=0;j<=rg_NSYM;j++)work[i+j]^=rg_mul(c,rg_rs_gen[j]);}memcpy(out+rg_KRS,work+rg_KRS,rg_NSYM*sizeof(uint16_t));}
+static int rg_rs_syndromes_zero(const uint16_t*cw){for(int j=0;j<rg_NSYM;j++){uint16_t v=0,a=rg_pw_alpha(j+1);for(int i=0;i<rg_NRS;i++)v=rg_mul(v,a)^cw[i];if(v)return 0;}return 1;}
+/* BM locator + Chien search + GF linear solve for error magnitudes. */
+static uint16_t rg_locator_eval(const uint16_t *c,int deg,uint16_t z){uint16_t v=c[deg];for(int i=deg-1;i>=0;i--)v=rg_mul(v,z)^c[i];return v;}
+static int rg_rs_decode(uint16_t*cw){uint16_t S[rg_NSYM];int bad=0;for(int j=0;j<rg_NSYM;j++){uint16_t v=0,a=rg_pw_alpha(j+1);for(int i=0;i<rg_NRS;i++)v=rg_mul(v,a)^cw[i];S[j]=v;bad|=(v!=0);}if(!bad)return 0;
+ uint16_t C[rg_NSYM+1]={1},B[rg_NSYM+1]={1};int L=0,m=1;uint16_t b=1;
+ for(int N=0;N<rg_NSYM;N++){uint16_t d=S[N];for(int i=1;i<=L;i++)d^=rg_mul(C[i],S[N-i]);if(!d){m++;continue;}uint16_t T[rg_NSYM+1];memcpy(T,C,sizeof(C));uint16_t coef=rg_divi(d,b);for(int i=0;i+m<=rg_NSYM;i++)C[i+m]^=rg_mul(coef,B[i]);if(2*L<=N){L=N+1-L;memcpy(B,T,sizeof(B));b=d;m=1;}else m++;}
+ if(L<1||L>rg_NSYM/2) return -1;
+ int pos[rg_NSYM],cnt=0; uint16_t X[rg_NSYM];
+ for(int i=0;i<rg_NRS;i++){
+  int power=rg_NRS-1-i; uint16_t z=rg_pw_alpha(-power);
+  if(rg_locator_eval(C,L,z)==0){if(cnt>=L)return -1;pos[cnt]=i;X[cnt]=rg_pw_alpha(power);cnt++;}
+ }
+ if(cnt!=L) return -1;
+ uint16_t a[16][17]={{0}};for(int r=0;r<L;r++){for(int c=0;c<L;c++)a[r][c]=(r==0)?1:rg_mul(a[r-1][c],X[c]);a[r][L]=S[r];}
+ for(int c=0;c<L;c++){int p=c;while(p<L&&!a[p][c])p++;if(p==L)return -1;if(p!=c)for(int j=c;j<=L;j++){uint16_t z=a[c][j];a[c][j]=a[p][j];a[p][j]=z;}uint16_t inv=rg_divi(1,a[c][c]);for(int j=c;j<=L;j++)a[c][j]=rg_mul(a[c][j],inv);for(int r=0;r<L;r++)if(r!=c&&a[r][c]){uint16_t z=a[r][c];for(int j=c;j<=L;j++)a[r][j]^=rg_mul(z,a[c][j]);}}
+ for(int i=0;i<L;i++) cw[pos[i]]^=rg_divi(a[i][L],X[i]);
+ return rg_rs_syndromes_zero(cw)?L:-1;
+}
+static uint32_t rg_golay_encode(uint16_t m){uint32_t v=0;for(int i=0;i<12;i++)if((m>>i)&1u)v^=rg_GOLAY_G<<i;return v&0x7fffffu;}
+static const uint32_t rg_H[11]={0x400f92u,0x2007c9u,0x100c76u,0x08063bu,0x040c8fu,0x0209d5u,0x010b78u,0x0085bcu,0x0042deu,0x00216fu,0x001f25u};
+static unsigned rg_golay_syndrome(uint32_t v){unsigned s=0;for(int j=0;j<11;j++)s=(s<<1)|(rg_pop32(v&rg_H[j])&1u);return s;}
+static int rg_golay_init(void){for(uint32_t e=0;e<(1u<<23);e++){if(rg_pop32(e)>3)continue;unsigned s=rg_golay_syndrome(e);if(rg_golay_corr[s]&&rg_golay_corr[s]!=e)return 0;rg_golay_corr[s]=e;}for(unsigned s=0;s<2048;s++)if(rg_golay_syndrome(rg_golay_corr[s])!=s)return 0;return 1;}
+static uint16_t rg_golay_decode(uint32_t r,int*corrw){uint32_t e=rg_golay_corr[rg_golay_syndrome(r)];*corrw=(int)rg_pop32(e);uint32_t c=(r^e)&0x7fffffu,rem=c,quot=0;for(int d=22;d>=11;d--)if((rem>>d)&1u){quot|=1u<<(d-11);rem^=rg_GOLAY_G<<(d-11);}if(rem)return 0xffffu;return (uint16_t)(quot&0xfffu);}
+static uint32_t rg_prng(uint32_t*s){uint32_t x=*s;x^=x<<13;x^=x>>17;x^=x<<5;return *s=x;}
+static void rg_make_perm(uint16_t*p,int n,uint64_t seed){for(int i=0;i<n;i++)p[i]=(uint16_t)i;uint32_t st=(uint32_t)(seed^(seed>>32));if(!st)st=1;for(int i=n-1;i>0;i--){int j=(int)(rg_prng(&st)%(uint32_t)(i+1));uint16_t t=p[i];p[i]=p[j];p[j]=t;}}
+static void rg_bits_from_rs(const uint16_t*cw,uint8_t*b){for(int i=0;i<rg_NRS;i++)for(int j=0;j<12;j++)b[12*i+j]=(uint8_t)((cw[i]>>(11-j))&1u);}
+static void rg_rs_from_bits(const uint8_t*b,uint16_t*cw){for(int i=0;i<rg_NRS;i++){uint16_t v=0;for(int j=0;j<12;j++)v=(uint16_t)((v<<1)|b[12*i+j]);cw[i]=v;}}
+static int rg_one_trial(const uint16_t*msg,const uint16_t*p1,const uint16_t*p2,
+                     const uint8_t *channel_mask,int burst,uint32_t start,uint16_t*decoded,
+                     uint64_t*badgolay,uint64_t*raw4plus,
+                     uint64_t*corrected_bits,uint64_t*rs_symbol_errors,
+                     uint64_t*channel_bit_errors,uint64_t*golay_corrected_blocks,
+                     uint64_t*golay_clean_blocks,uint64_t*golay_miscorrected_blocks,
+                     uint64_t*golay_input_le3,uint64_t*golay_input_gt3,
+                     uint64_t*rs_corrected_symbols){
+ uint16_t outer[rg_NRS];
+ uint8_t bits[rg_NBITS],stage1[rg_NBITS],golay_in[rg_NTX],golay_out[rg_NBITS],stage2[rg_NTX],rx2[rg_NTX];
+ uint32_t code[rg_NRS];
+ rg_rs_encode(msg,outer); rg_bits_from_rs(outer,bits);
+ for(int j=0;j<rg_NBITS;j++) stage1[j]=bits[p1[j]];
+ for(int i=0;i<rg_NRS;i++){
+  uint16_t m=0;
+  for(int j=0;j<12;j++) m=(uint16_t)((m<<1)|stage1[12*i+j]);
+  code[i]=rg_golay_encode(m);
+  for(int j=0;j<23;j++) golay_in[23*i+j]=(uint8_t)((code[i]>>j)&1u);
+ }
+ for(int j=0;j<rg_NTX;j++) stage2[j]=golay_in[p2[j]];
+ memcpy(rx2,stage2,sizeof(rx2));
+ if(channel_mask) { for(int j=0;j<rg_NTX;j++) rx2[j]^=channel_mask[j]; }
+ else { for(uint32_t j=start;j<start+(uint32_t)burst;j++) rx2[j]^=1u; }
+ uint8_t rxgolay[rg_NTX];
+ for(int j=0;j<rg_NTX;j++) rxgolay[p2[j]]=rx2[j];
+ *badgolay=*raw4plus=*corrected_bits=*channel_bit_errors=0;
+ *golay_corrected_blocks=*golay_clean_blocks=*golay_miscorrected_blocks=0;
+ *golay_input_le3=*golay_input_gt3=*rs_corrected_symbols=0;
+ for(int i=0;i<rg_NRS;i++){
+  uint32_t r=0; unsigned w=0;
+  for(int j=0;j<23;j++){
+   unsigned bit=rxgolay[23*i+j];
+   r|=(uint32_t)bit<<j;
+   w+=bit^(unsigned)((code[i]>>j)&1u);
+  }
+  *channel_bit_errors += w;
+  if(w>=4)(*raw4plus)++;
+  if(w<=3)(*golay_input_le3)++; else (*golay_input_gt3)++;
+  int cw=0; uint16_t dm=rg_golay_decode(r,&cw);
+  if(dm==0xffffu)return -2;
+  *corrected_bits+=(uint64_t)cw;
+  uint16_t original=0;
+  for(int j=0;j<12;j++) original=(uint16_t)((original<<1)|stage1[12*i+j]);
+  if(dm==original){
+   if(w>0)(*golay_corrected_blocks)++;
+   else (*golay_clean_blocks)++;
+  } else {
+   (*badgolay)++;
+   (*golay_miscorrected_blocks)++;
+  }
+  for(int j=0;j<12;j++) golay_out[12*i+j]=(uint8_t)((dm>>(11-j))&1u);
+ }
+ uint8_t restored[rg_NBITS];
+ for(int j=0;j<rg_NBITS;j++) restored[p1[j]]=golay_out[j];
+ rg_rs_from_bits(restored,decoded);
+ *rs_symbol_errors=0;
+ for(int i=0;i<rg_NRS;i++) if(decoded[i]!=outer[i])(*rs_symbol_errors)++;
+ uint64_t before_rs_errors=*rs_symbol_errors;
+ int rc=rg_rs_decode(decoded);
+ if(rc<0)return -1;
+ uint64_t after_rs_errors=0;
+ for(int i=0;i<rg_NRS;i++) if(decoded[i]!=outer[i])after_rs_errors++;
+ if(before_rs_errors>=after_rs_errors) *rs_corrected_symbols=before_rs_errors-after_rs_errors;
+ for(int i=0;i<rg_KRS;i++) if(decoded[i]!=msg[i])return -1;
+ return rc;
+}
+static int rg_test_golay(void){for(unsigned m=0;m<4096;m++){uint32_t c=rg_golay_encode((uint16_t)m);for(unsigned a=0;a<23;a++){int w;uint16_t d=rg_golay_decode(c^(1u<<a),&w);if(d!=m)return 0;}for(unsigned a=0;a<23;a++)for(unsigned b=a+1;b<23;b++){int w;uint16_t d=rg_golay_decode(c^(1u<<a)^(1u<<b),&w);if(d!=m)return 0;}for(unsigned a=0;a<23;a++)for(unsigned b=a+1;b<23;b++)for(unsigned c2=b+1;c2<23;c2++){int w;uint16_t d=rg_golay_decode(c^(1u<<a)^(1u<<b)^(1u<<c2),&w);if(d!=m)return 0;}}return 1;}
+static int rg_test_rs(void){uint16_t msg[rg_KRS],cw[rg_NRS],bad[rg_NRS];for(int t=1;t<=16;t++){for(int trial=0;trial<20;trial++){for(int i=0;i<rg_KRS;i++)msg[i]=(uint16_t)(rg_rnd32()&0xfffu);rg_rs_encode(msg,cw);if(!rg_rs_syndromes_zero(cw)){fprintf(stderr,"encoder syndrome fail t=%d trial=%d\n",t,trial);return 0;}memcpy(bad,cw,sizeof(cw));for(int j=0;j<t;j++){int p;do{p=(int)(rg_rnd32()%rg_NRS);}while(bad[p]!=cw[p]);uint16_t e;do{e=(uint16_t)(rg_rnd32()&0xfffu);}while(!e);bad[p]^=e;}{int dr=rg_rs_decode(bad);if(dr<0||memcmp(bad,cw,sizeof(cw))){fprintf(stderr,"decode fail t=%d trial=%d rc=%d\n",t,trial,dr);return 0;}}}}return 1;}
+typedef struct {
+ uint64_t success, fail, decoder_fail;
+ uint64_t golay_bad, raw4, corr_bits, rs_bad;
+ uint64_t channel_bits, golay_corrected, golay_clean, golay_miscorrected;
+ uint64_t golay_le3, golay_gt3, rs_corrected;
+ uint64_t rs_hist[256], golay_hist[256];
+ uint64_t max_rs_bad;
+} rg_Stats;
+static void rg_add_result(rg_Stats *st,int rc,uint64_t gb,uint64_t r4,uint64_t cb,
+                       uint64_t rse,uint64_t chb,uint64_t gc,uint64_t gclean,
+                       uint64_t gm,uint64_t gle3,uint64_t ggt3,uint64_t rsc){
+ if(rc>=0)st->success++; else {st->fail++;if(rc==-1)st->decoder_fail++;}
+ st->golay_bad+=gb; st->raw4+=r4; st->corr_bits+=cb; st->rs_bad+=rse;
+ st->channel_bits+=chb; st->golay_corrected+=gc; st->golay_clean+=gclean;
+ st->golay_miscorrected+=gm; st->golay_le3+=gle3; st->golay_gt3+=ggt3;
+ st->rs_corrected+=rsc;
+ if(rse<256)st->rs_hist[rse]++;
+ if(gb<256)st->golay_hist[gb]++;
+ if(rse>st->max_rs_bad)st->max_rs_bad=rse;
+}
+static void rg_print_stats(const char *name,const rg_Stats *s,uint64_t trials){
+ printf("\n--- %s ---\n",name);
+ printf("Final successful decodes : %" PRIu64 "/%" PRIu64 " (%.6f%%)\n",s->success,trials,100.0*(double)s->success/trials);
+ printf("Final DFR                : %.10g (%" PRIu64 "/%" PRIu64 ")\n",(double)s->fail/trials,s->fail,trials);
+ printf("RS decoder failures      : %" PRIu64 "\n",s->decoder_fail);
+ printf("Channel bit flips counted across Golay blocks: %" PRIu64 "\n",s->channel_bits);
+ printf("Golay input blocks <=3 errors : %" PRIu64 " (mean %.6f/trial)\n",s->golay_le3,(double)s->golay_le3/trials);
+ printf("Golay input blocks >=4 errors : %" PRIu64 " (mean %.6f/trial)\n",s->golay_gt3,(double)s->golay_gt3/trials);
+ printf("Golay correctly corrected blocks (1..3 flips): %" PRIu64 ", mean %.6f/trial\n",s->golay_corrected,(double)s->golay_corrected/trials);
+ printf("Golay clean blocks (0 flips, decoded correctly): %" PRIu64 "\n",s->golay_clean);
+ printf("Golay miscorrected blocks       : %" PRIu64 ", mean %.6f/trial\n",s->golay_miscorrected,(double)s->golay_miscorrected/trials);
+ printf("Golay wrong blocks              : %" PRIu64 "\n",s->golay_bad);
+ printf("Golay correction-pattern weight: %" PRIu64 ", mean %.6f/block\n",s->corr_bits,(double)s->corr_bits/(trials*rg_NRS));
+ printf("RS input wrong symbols before RS decode: %" PRIu64 ", mean %.6f/trial, max=%" PRIu64 "\n",s->rs_bad,(double)s->rs_bad/trials,s->max_rs_bad);
+ printf("RS symbols changed back to correct values by RS decoder: %" PRIu64 "\n",s->rs_corrected);
+ printf("RS input error histogram (count : trials):\n");
+ for(int i=0;i<256;i++)if(s->rs_hist[i])printf(" %3d : %" PRIu64 "\n",i,s->rs_hist[i]);
+}
+static void rg_usage(const char *p) {
+ printf("Usage: %s [--trials N] [--burst B | --random-weight W] [--seed N] [--perm1-seed N] [--perm2-seed N]\n", p);
+ printf("Compares paired trials: none, stage-2 only, stage-1 only, and two stages.\n");
+}
+int rg_main(int argc,char**argv) {
+ uint64_t trials=10000, seed=(uint64_t)time(NULL), s1=0x243f6a8885a308d3ULL, s2=0x13198a2e03707344ULL;
+ int burst=100, random_weight=-1;
+ for(int i=1;i<argc;i++) {
+  if(!strcmp(argv[i],"--trials")&&i+1<argc) trials=strtoull(argv[++i],0,10);
+  else if(!strcmp(argv[i],"--burst")&&i+1<argc) burst=atoi(argv[++i]);
+  else if(!strcmp(argv[i],"--random-weight")&&i+1<argc) random_weight=atoi(argv[++i]);
+  else if(!strcmp(argv[i],"--seed")&&i+1<argc) seed=strtoull(argv[++i],0,10);
+  else if(!strcmp(argv[i],"--perm1-seed")&&i+1<argc) s1=strtoull(argv[++i],0,10);
+  else if(!strcmp(argv[i],"--perm2-seed")&&i+1<argc) s2=strtoull(argv[++i],0,10);
+  else if(!strcmp(argv[i],"--help")) { rg_usage(argv[0]); return 0; }
+  else { rg_usage(argv[0]); return 2; }
+ }
+ if(!trials||trials>10000000ULL || (random_weight<0 && (burst<1||burst>rg_NTX)) || random_weight>rg_NTX) { fprintf(stderr,"Invalid trials, burst length, or random weight.\n"); return 2; }
+ if(!rg_gf_init()) { fprintf(stderr,"GF(4096) primitive polynomial check failed\n"); return 2; }
+ rg_rs_make_gen(); if(!rg_golay_init()) { fprintf(stderr,"Golay syndrome table failed\n"); return 2; }
+ rg_rng_state=(uint32_t)(seed^(seed>>32)); if(!rg_rng_state) rg_rng_state=1;
+ printf("Self-test: Golay all messages, all error patterns weight <=3... "); fflush(stdout);
+ if(!rg_test_golay()) { puts("FAIL"); return 3; } puts("PASS");
+ printf("Self-test: RS random errors, 1..16 symbols... "); fflush(stdout);
+ if(!rg_test_rs()) { puts("FAIL"); return 3; } puts("PASS");
+ uint16_t p1_id[rg_NBITS], p2_id[rg_NTX], p1[rg_NBITS], p2[rg_NTX];
+ for(int i=0;i<rg_NBITS;i++) p1_id[i]=(uint16_t)i;
+ for(int i=0;i<rg_NTX;i++) p2_id[i]=(uint16_t)i;
+ rg_make_perm(p1,rg_NBITS,s1); rg_make_perm(p2,rg_NTX,s2);
+ rg_Stats st[4]={0};
+ uint16_t msg[rg_KRS], decoded[rg_NRS];
+ uint8_t random_mask[rg_NTX]={0};
+ uint16_t position_pool[rg_NTX];
+ for(uint64_t tr=0;tr<trials;tr++) {
+  for(int i=0;i<rg_KRS;i++) msg[i]=(uint16_t)(rg_rnd32()&0xfffu);
+  uint32_t start=0;
+  const uint8_t *mask_ptr=NULL;
+  if(random_weight>=0) {
+   memset(random_mask,0,sizeof(random_mask));
+   for(int i=0;i<rg_NTX;i++) position_pool[i]=(uint16_t)i;
+   for(int i=0;i<random_weight;i++) {
+    int j=i+(int)(rg_rnd32()%(uint32_t)(rg_NTX-i));
+    uint16_t t=position_pool[i]; position_pool[i]=position_pool[j]; position_pool[j]=t;
+    random_mask[position_pool[i]]=1;
+   }
+   mask_ptr=random_mask;
+  } else start=rg_rnd32()%(uint32_t)(rg_NTX-burst+1);
+  const uint16_t *a1[4]={p1_id,p1_id,p1,p1};
+  const uint16_t *a2[4]={p2_id,p2,p2_id,p2};
+  for(int v=0;v<4;v++) {
+   uint64_t gb=0,r4=0,cb=0,rse=0,chb=0,gc=0,gclean=0,gm=0,gle3=0,ggt3=0,rsc=0;
+   int rc=rg_one_trial(msg,a1[v],a2[v],mask_ptr,burst,start,decoded,&gb,&r4,&cb,&rse,
+                    &chb,&gc,&gclean,&gm,&gle3,&ggt3,&rsc);
+   rg_add_result(&st[v],rc,gb,r4,cb,rse,chb,gc,gclean,gm,gle3,ggt3,rsc);
+  }
+ }
+ printf("\n=== Paired comparison: RS[255,223] + Golay[23,12,7] ===\n");
+ printf("GF(2^12), primitive polynomial 0x1053; RS decoder: BM + Chien + magnitude solve\n");
+ printf("Golay decoder: syndrome lookup table, guaranteed t=3\n");
+ if(random_weight>=0)
+  printf("Channel: exactly %d uniformly selected distinct random bit flips in %d transmitted bits\n",random_weight,rg_NTX);
+ else
+  printf("Channel: one contiguous burst of %d flipped bits in %d transmitted bits\n",burst,rg_NTX);
+ printf("Trials=%" PRIu64 ", channel seed=%" PRIu64 ", stage-1 seed=%" PRIu64 ", stage-2 seed=%" PRIu64 "\n",trials,seed,s1,s2);
+ printf("All four variants use the SAME message and SAME channel error positions in each trial.\n");
+ printf("Stage 1 permutation: before Golay, %d RS bits; stage 2: after Golay, %d bits.\n",rg_NBITS,rg_NTX);
+ printf("Rate=2676/5865=%.8f\n",2676.0/5865.0);
+ rg_print_stats("A: no interleaver",&st[0],trials);
+ rg_print_stats("B: stage 2 only (after Golay)",&st[1],trials);
+ rg_print_stats("C: stage 1 only (before Golay)",&st[2],trials);
+ rg_print_stats("D: two stages (before and after Golay)",&st[3],trials);
+ printf("\nInterpretation: Golay corrected blocks are nonzero channel-error blocks decoded back to the original 12-bit message.\n");
+ printf("Golay miscorrected blocks are decoded 12-bit messages that differ from the transmitted input.\n");
+ printf("RS corrected symbols counts erroneous RS symbols restored by the actual RS decoder.\n");
+ printf("Final success requires actual RS decoding and exact recovery of all 223 message symbols.\n");
+ if(random_weight>=0) printf("Random-error BER = %.8f (fixed weight / transmitted bits).\n",(double)random_weight/rg_NTX);
+ return 0;
+}
+
+/* ================= added binary repetition and HQC-style RMRS ============ */
+static int run_repetition(int trials, int data_bits, int rep, int errors) {
+  if (data_bits < 1 || rep < 1 || !(rep & 1) || errors < 0 || errors > data_bits*rep)
+    die("repetition requires len>=1, odd rep>=1, and 0<=errors<=len*rep");
+  int N=data_bits*rep, *pos=malloc((size_t)(errors?errors:1)*sizeof(int));
+  uint8_t *tx=malloc((size_t)N), *rx=malloc((size_t)N), *bad=calloc((size_t)N,1);
+  if(!pos||!tx||!rx||!bad) die("out of memory in repetition simulator");
+  int ok=0,fail=0;
+  for(int tr=0;tr<trials;tr++){
+    memset(bad,0,(size_t)N); pick(N,errors,pos,NULL);
+    for(int b=0;b<data_bits;b++){unsigned v=(unsigned)(rnd()&1u);for(int j=0;j<rep;j++)tx[b*rep+j]=(uint8_t)v;}
+    for(int i=0;i<errors;i++)bad[pos[i]]=1;
+    for(int i=0;i<N;i++)rx[i]=tx[i]^bad[i];
+    int good=1;
+    for(int b=0;b<data_bits;b++){int ones=0;for(int j=0;j<rep;j++)ones+=rx[b*rep+j]; if((ones>rep/2)!=(tx[b*rep]!=0))good=0;}
+    if(good)ok++;else fail++;
+  }
+  printf("# code: binary repetition [n=%d,k=%d], r=%d, rate=%.8f\n",N,data_bits,rep,(double)data_bits/N);
+  printf("# channel: exactly %d distinct uniformly random bit flips/trial; trials=%d\n",errors,trials);
+  printf("# success=%d/%d, DFR=%.10g\n",ok,trials,(double)fail/trials);
+  free(pos);free(tx);free(rx);free(bad);return 0;
+}
+static void rmrs_encode_byte(uint8_t m, uint8_t out[3][128]) {
+  for(int c=0;c<3;c++) for(int x=0;x<128;x++){
+    unsigned bit=(m&1u); bit ^= (unsigned)__builtin_parity((unsigned)(m>>1)&(unsigned)x);
+    out[c][x]=(uint8_t)bit;
+  }
+}
+static uint8_t rmrs_decode_byte(const uint8_t in[3][128], int *margin) {
+  int best=-1, bestabs=-1, bestcorr=0;
+  for(int a=0;a<128;a++){
+    int corr=0;
+    for(int x=0;x<128;x++){
+      int ones=(int)in[0][x]+(int)in[1][x]+(int)in[2][x];
+      int vote=3-2*ones;
+      corr += (__builtin_parity((unsigned)(a&x)) ? -vote : vote);
+    }
+    int ab=corr<0?-corr:corr;
+    if(ab>bestabs){bestabs=ab;best=a;bestcorr=corr;}
+  }
+  if(margin)*margin=bestabs;
+  return (uint8_t)((bestcorr<0?1u:0u) | ((unsigned)best<<1));
+}
+/* Standalone inner-code experiment: RM(1,7) codeword repeated three times.
+ * One byte is one RM information symbol; no outer RS code is present. */
+static int run_rm_duplicate(int trials, int data_bytes, int errors, unsigned seed) {
+  if (data_bytes < 1 || data_bytes > 100000)
+    die("rm-duplicate requires --len BYTES in 1..100000");
+  if (trials < 1) die("trials must be positive");
+  size_t N=(size_t)data_bytes*384u;
+  if ((size_t)errors > N) die("RM duplicate errors exceed transmitted length");
+  int *pos=malloc((size_t)(errors?errors:1)*sizeof(int));
+  uint8_t *mask=calloc(N,1);
+  uint8_t (*tx)[3][128]=malloc((size_t)data_bytes*sizeof(*tx));
+  uint8_t (*rx)[3][128]=malloc((size_t)data_bytes*sizeof(*rx));
+  if(!pos||!mask||!tx||!rx) die("out of memory in RM duplicate simulator");
+  uint64_t block_ok=0, block_fail=0, wrong_symbols=0, symbols_total=0;
+  for(int tr=0;tr<trials;tr++){
+    memset(mask,0,N);
+    if(errors) pick((int)N,errors,pos,NULL);
+    for(int j=0;j<errors;j++) mask[pos[j]]=1;
+    /* Keep the source symbols so block and symbol error rates are measurable. */
+    uint8_t *msg=malloc((size_t)data_bytes);
+    if(!msg) die("out of memory in RM duplicate message buffer");
+    for(int i=0;i<data_bytes;i++){
+      msg[i]=(uint8_t)(rnd()&255u);
+      rmrs_encode_byte(msg[i],tx[i]);
+    }
+    memcpy(rx,tx,(size_t)data_bytes*sizeof(*rx));
+    for(int i=0;i<data_bytes;i++)
+      for(int c=0;c<3;c++) for(int x=0;x<128;x++)
+        rx[i][c][x]^=mask[(size_t)i*384u+(size_t)c*128u+(size_t)x];
+    int block_good=1;
+    for(int i=0;i<data_bytes;i++){
+      int margin=0;
+      uint8_t got=rmrs_decode_byte((const uint8_t (*)[128])rx[i],&margin);
+      if(got!=msg[i]){ wrong_symbols++; block_good=0; }
+      symbols_total++;
+    }
+    if(block_good) block_ok++; else block_fail++;
+    free(msg);
+  }
+  printf("# standalone RM duplication: RM(1,7)[128,8,64] x3; no outer RS\n");
+  printf("# binary n=%zu, k=%d, rate=%.8f; one byte per RM symbol; duplicated symbol length=384, d=192, guaranteed radius=95\n",
+         N,data_bytes*8,(double)data_bytes*8.0/(double)N);
+  printf("# decoder: joint correlation over all 3 copies (Walsh/Hadamard search over 128 linear terms)\n");
+  printf("# channel: exactly %d distinct uniformly random bit flips/trial; trials=%d; seed=%u\n",errors,trials,seed);
+  printf("# block success=%" PRIu64 "/%d, block DFR=%.10g\n",block_ok,trials,(double)block_fail/trials);
+  printf("# wrong RM symbols=%" PRIu64 "/%" PRIu64 ", symbol error rate=%.10g\n",
+         wrong_symbols,symbols_total,(double)wrong_symbols/(double)symbols_total);
+  free(pos);free(mask);free(tx);free(rx);return 0;
+}
+
+static int run_rmrs(int trials,int errors,unsigned seed) {
+  enum { NO=46, KO=16, NB=17664 };
+  GF *F=gf_new(8,0x11d); GRS *G=grs_new(F,NO,KO,0,0);
+  int *pos=malloc((size_t)(errors?errors:1)*sizeof(int));
+  uint8_t *mask=calloc(NB,1), (*tx)[3][128]=malloc((size_t)NO*sizeof(*tx));
+  uint8_t (*rx)[3][128]=malloc((size_t)NO*sizeof(*rx));
+  fe msg[KO],cw[NO],recv[NO],dec[NO],recovered[KO];
+  if(!pos||!mask||!tx||!rx)die("out of memory in RMRS simulator");
+  int ok=0,fail=0,inner_wrong=0,outer_decode_fail=0; long inner_wrong_sum=0;
+  for(int tr=0;tr<trials;tr++){
+    memset(mask,0,NB); pick(NB,errors,pos,NULL); for(int j=0;j<errors;j++)mask[pos[j]]=1;
+    for(int i=0;i<KO;i++)msg[i]=(fe)(rnd()&255u);
+    grs_encode(G,msg,cw);
+    for(int i=0;i<NO;i++)rmrs_encode_byte((uint8_t)cw[i],tx[i]);
+    memcpy(rx,tx,(size_t)NO*sizeof(*rx));
+    for(int i=0;i<NO;i++)for(int c=0;c<3;c++)for(int x=0;x<128;x++)rx[i][c][x]^=mask[i*384+c*128+x];
+    int iw=0;
+    for(int i=0;i<NO;i++){int margin;recv[i]=(fe)rmrs_decode_byte((const uint8_t (*)[128])rx[i],&margin);if(recv[i]!=cw[i])iw++;}
+    inner_wrong_sum+=iw;if(iw)inner_wrong++;
+    int dr=grs_decode(G,recv,NULL,dec);
+    if(dr<0){outer_decode_fail++;fail++;continue;}
+    grs_message(G,dec,recovered);
+    if(memcmp(msg,recovered,sizeof msg))fail++;else ok++;
+  }
+  printf("# HQC-style RMRS: outer RS[46,16,31] GF(256), inner RM(1,7)[128,8,64] x3\n");
+  printf("# binary n=%d, k=%d, rate=%.8f; inner duplicated length=384, guaranteed radius=95\n",NB,KO*8,(double)(KO*8)/NB);
+  printf("# channel: exactly %d distinct random bit flips/trial; trials=%d; seed=%u\n",errors,trials,seed);
+  printf("# success=%d/%d, DFR=%.10g; outer decoder failures=%d\n",ok+fail==trials?ok:ok, trials,(double)fail/trials,outer_decode_fail);
+  printf("# trials with >=1 wrong inner symbol=%d; mean wrong inner symbols/trial=%.6f\n",inner_wrong,(double)inner_wrong_sum/trials);
+  free(pos);free(mask);free(tx);free(rx);return 0;
+}
+static int run_rs_golay_adapter(int trials,int errors,int burst,int use_burst,unsigned seed){
+  char a0[]="rs-golay",a1[]="--trials",a2[32],a3[]="--seed",a4[32],a5[]="--random-weight",a6[32],a7[]="--burst",a8[32];
+  snprintf(a2,sizeof a2,"%d",trials);snprintf(a4,sizeof a4,"%u",seed);snprintf(a6,sizeof a6,"%d",errors);snprintf(a8,sizeof a8,"%d",burst);
+  char *av[8];int ac=0;av[ac++]=a0;av[ac++]=a1;av[ac++]=a2;av[ac++]=a3;av[ac++]=a4;av[ac++]=use_burst?a7:a5;av[ac++]=use_burst?a8:a6;
+  return rg_main(ac,av);
+}
+
 int codes_run(int argc, char **argv) {
   const char *code = "bch", *c1 = "bch:5:2", *c2 = NULL, *inner = "golay";
   const char *input_path = NULL, *output_path = NULL;
@@ -10095,7 +10463,7 @@ int codes_run(int argc, char **argv) {
   int no_errors = 0;
   int m = 0, len = -1, k = -1, t = -1, b = 1, nerr = -1, nera = 0, trials = 1,
       verbose = 0, showv = 0, only_list = 0, iters = 8, ext = 0, shuffle = 0,
-      randv = 0, rmr = 2, shorten_prefix = -1;
+      randv = 0, rmr = 2, shorten_prefix = -1, rep = 3, burst = -1;
   unsigned poly = 0, seed = 1;
   for (int i = 1; i < argc; ++i) {
     if (!strcmp(argv[i], "--code") && i + 1 < argc)
@@ -10118,6 +10486,10 @@ int codes_run(int argc, char **argv) {
       b = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--errors") && i + 1 < argc)
       nerr = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--rep") && i + 1 < argc)
+      rep = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--burst") && i + 1 < argc)
+      burst = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--input") && i + 1 < argc)
       input_path = argv[++i];
     else if (!strcmp(argv[i], "--output") && i + 1 < argc)
@@ -10170,6 +10542,24 @@ int codes_run(int argc, char **argv) {
   rng_s ^= (uint64_t)seed * 0x9E3779B97F4A7C15ULL;
   for (int i = 0; i < 8; ++i)
     (void)rnd();
+
+  if (!strcmp(code, "repetition")) {
+    if (nerr < 0) nerr = 0;
+    return run_repetition(trials, len > 0 ? len : 256, rep, nerr);
+  }
+  if (!strcmp(code, "rm-duplicate")) {
+    if (nerr < 0) nerr = 0;
+    return run_rm_duplicate(trials, len > 0 ? len : 16, nerr, seed);
+  }
+  if (!strcmp(code, "rmrs")) {
+    if (nerr < 0) nerr = 0;
+    if (nerr > 17664) die("RMRS errors must be <=17664");
+    return run_rmrs(trials, nerr, seed);
+  }
+  if (!strcmp(code, "rs-golay")) {
+    if (burst >= 0) return run_rs_golay_adapter(trials, nerr < 0 ? 0 : nerr, burst, 1, seed);
+    return run_rs_golay_adapter(trials, nerr < 0 ? 100 : nerr, 0, 0, seed);
+  }
 
   if (!strcmp(code, "bch") || !strcmp(code, "alt") || !strcmp(code, "goppa") ||
       !strcmp(code, "golay") ||
@@ -10694,6 +11084,11 @@ static void unified_usage(void) {
   puts("  --family classical --help Show classical-code options");
   puts("\nCLASSICAL FAMILY SHORTCUTS");
   puts("  --code SPEC ...           Selects the classical family automatically");
+  puts("  --code rm-duplicate --len BYTES --errors W -n N  standalone 3xRM(1,7), no outer RS");
+  puts("  --code rmrs --errors W -n N  HQC-style RS[46,16] + 3xRM(1,7) simulation");
+  puts("  --code repetition --len K --rep R --errors W -n N  binary repetition");
+  puts("  --code rs-golay --errors W -n N  RS[255,223]+Golay, four interleaver variants");
+  puts("  --code rs-golay --burst B -n N  same with a contiguous burst");
   puts("  --code rm --r 1 --m 8 -fht   RM(1,8), fast Walsh-Hadamard decoding");
   puts("  --code rm --r 2 --m 8        RM(2,8), majority decoding");
   puts("\nBUILD");
