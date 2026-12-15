@@ -7993,9 +7993,16 @@ static int ecp_ag_decode(int n, int M, int g, int t, const fe *received,
            "n-M-a>t; M=%d, a=%d, n=%d, t=%d)\n", M, a, n, t);
     return 0;
   }
-  int dc = count_basis_upto(M), da = count_basis_upto(a);
-  if (dc != M + 1 - g || da != a + 1 - g || da <= t || dc <= 0) {
-    printf("# ECP: Newton basis dimensions do not match Riemann-Roch "
+  //int dc = count_basis_upto(M), da = count_basis_upto(a);
+  //if (dc != M + 1 - g || da != a + 1 - g || da <= t || dc <= 0) {
+  int dc = count_basis_upto(M);
+int da = count_basis_upto(a);
+
+/* C: M >= 2g-1, so Riemann-Roch dimension is exact.
+   A: use the actual semigroup basis dimension.
+      The formula a+1-g is not valid when a < 2g-1. */
+if (dc != M + 1 - g || da <= t || dc <= 0) {
+  printf("# ECP: Newton basis dimensions do not match Riemann-Roch "
            "(dim C=%d expected %d; dim A=%d expected %d)\n",
            dc, M+1-g, da, a+1-g);
     return 0;
@@ -9643,12 +9650,25 @@ int noize_run(int argc, char **argv) {
       puts("# FR/BMS: t exceeds the proven basic bound; running anyway "
            "(expected to "
            "fail)");
+           /*
     int okf = 1, okb = 1, okv = 1, okfv = 1;
     int okecp = 1;
     if (run_ecp) {
       int ep[MAXT], en=0; fe ev[MAXT];
       double te=now();
       okecp=ecp_ag_decode(npts,M,GENUS,NUM_ERRORS,recv,ep,ev,&en);
+      */
+      int okf = 1, okb = 1, okv = 1, okfv = 1;
+int okecp = 1;
+
+/* ECPの復号結果を表示処理でも使えるようにする */
+int ep[MAXT], en = 0;
+fe ev[MAXT];
+
+if (run_ecp) {
+  double te = now();
+  okecp = ecp_ag_decode(npts, M, GENUS, NUM_ERRORS,
+                        recv, ep, ev, &en);
       int same=0;
       if (okecp) for (int q=0;q<en;q++) for (int e=0;e<NUM_ERRORS;e++)
         if (ep[q]==true_pos[e] && ev[q]==true_val[e]) same++;
@@ -9690,6 +9710,22 @@ int noize_run(int argc, char **argv) {
       cnt_vote += okv;
     }
     if (show_values && !quiet) {
+      if (run_ecp) {
+  printf("# ECP injected (%d errors):", NUM_ERRORS);
+  for (int e = 0; e < NUM_ERRORS; ++e)
+    printf(" %d:0x%03X",
+           true_pos[e], (unsigned)true_val[e]);
+  putchar('\n');
+
+  if (okecp) {
+    printf("# ECP decoded (%d errors):", en);
+    for (int q = 0; q < en; ++q)
+      printf(" %d:0x%03X", ep[q], (unsigned)ev[q]);
+    putchar('\n');
+  } else {
+    puts("# ECP decoded: unavailable (decoding failed)");
+  }
+}
       if (run_fr && (NUM_ERRORS <= TAU || force))
         show_error_values(
             use_kotter_values
