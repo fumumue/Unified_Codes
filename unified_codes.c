@@ -8802,6 +8802,67 @@ static AltCode *make_alt(int m, unsigned poly, int t, int n) {
   altc_build(A);
   return A;
 }
+/* ================= Srivastava / generalized Srivastava =================
+ * Choose disjoint sets L={x_j} and A={a_i} in GF(2^m)^*, and nonzero
+ * multipliers v_j.  The generalized Srivastava parity checks are
+ *
+ *       H[(i,h),j] = v_j / (x_j-a_i)^h,
+ *       1 <= i <= s, 1 <= h <= mu.
+ *
+ * Put g(X)=prod_i (X-a_i)^mu.  Partial fractions show that the row space
+ * above is exactly the row space of the alternant matrix
+ *       H'[q,j] = (v_j/g(x_j)) x_j^q, 0 <= q < s*mu.
+ * Thus the existing alternant syndrome/BM/Chien/Forney decoder applies
+ * without replacing this construction by a random alternant: this is the
+ * standard algebraic equivalence used for decoding.  mu=1 is the classical
+ * Srivastava form; mu>1 is the generalized form. */
+static AltCode *make_srivastava(int m, unsigned poly, int s, int mu, int n) {
+  GF *F = gf_new(m, poly);
+  if (s < 1 || mu < 1 || s * mu >= F->ord)
+    die("Srivastava requires s>=1, mu>=1, and s*mu < 2^m-1");
+  int r = s * mu;
+  if (n <= 0) n = F->ord - s;
+  if (n < 1 || n > F->ord - s)
+    die("Srivastava length n=%d must be in 1..%d (support excludes s poles)",
+        n, F->ord - s);
+  if (2 * (r / 2) >= n)
+    die("Srivastava requires n > 2*floor(s*mu/2) (n=%d, s*mu=%d)", n, r);
+
+  fe *pool = malloc(sizeof(fe) * (size_t)F->ord);
+  uint8_t *used = calloc((size_t)F->size, 1);
+  if (!pool || !used) die("out of memory constructing Srivastava code");
+  for (int i = 0; i < F->ord; ++i) pool[i] = F->exp[i];
+  /* Shuffle all nonzero field elements, then take s poles. */
+  for (int i = F->ord - 1; i > 0; --i) {
+    int j = (int)(rnd() % (uint64_t)(i + 1));
+    fe z = pool[i]; pool[i] = pool[j]; pool[j] = z;
+  }
+  fe *pole = malloc(sizeof(fe) * (size_t)s);
+  if (!pole) die("out of memory constructing Srivastava poles");
+  for (int i = 0; i < s; ++i) { pole[i] = pool[i]; used[pole[i]] = 1; }
+
+  AltCode *A = altc_alloc(F, n, r);
+  int got = 0;
+  for (int i = s; i < F->ord && got < n; ++i) {
+    fe x = pool[i];
+    if (used[x]) continue;
+    used[x] = 1;
+    A->al[got] = x;
+    fe den = 1;
+    for (int q = 0; q < s; ++q) {
+      fe d = x ^ pole[q]; /* subtraction equals addition in characteristic 2 */
+      den = gmul(F, den, gpow(F, d, mu));
+    }
+    fe v = grand_nz(F);
+    A->y[got] = gmul(F, v, ginv(F, den));
+    ++got;
+  }
+  free(pool); free(used); free(pole);
+  if (got != n) die("internal error: could not select Srivastava support");
+  altc_build(A);
+  return A;
+}
+
 static AltCode *make_goppa(int m, unsigned poly, int t, int n) {
   GF *F = gf_new(m, poly);
   if (t < 1 || t > ET_PMAXD / 4)
@@ -9216,8 +9277,17 @@ static BinCode *bc_parse(const char *spec, unsigned poly) {
              2 * v[3] + 1, v[1]);
     return bc_from_alt(A, name, v[3]);
   }
+  if ((!strcmp(tok[0], "sriv") || !strcmp(tok[0], "gsriv")) && nt >= 5) {
+    AltCode *A = make_srivastava(v[1], poly, v[3], v[4], v[2]);
+    int rad = (v[3] * v[4]) / 2;
+    snprintf(name, sizeof name,
+             "%s[%d,%d,>= %d] GF(2^%d) (s=%d,mu=%d)",
+             !strcmp(tok[0], "sriv") ? "Srivastava" : "generalized-Srivastava",
+             A->n, A->k, 2 * rad + 1, v[1], v[3], v[4]);
+    return bc_from_alt(A, name, rad);
+  }
   die("bad code spec '%s' (bch:m:t[:n[:b]] | golay | golay24 | goppa:m:t[:n] | "
-      "alt:m:n:t | rm:r:m | had:m)",
+      "alt:m:n:t | sriv:m:n:s:mu | gsriv:m:n:s:mu | rm:r:m | had:m)",
       spec);
   return NULL;
 }
@@ -10082,7 +10152,7 @@ static void run_concat(GRS *G, const BinCode *In, int trials, int nerr,
 static void usage(void) {
   puts(
       "codes [options] [seed]\n"
-      "  --code bch|golay|goppa|alt|rm|hadamard|grs|rank|product|concat   (default bch)\n"
+      "  --code bch|golay|goppa|alt|srivastava|generalized-srivastava|rm|hadamard|grs|rank|product|concat   (default bch)\n"
       "  --m m           field GF(2^m), m <= 12              (default per code)\n"
       "  --poly 0x43     primitive polynomial of GF(2^m)     (default: "
       "standard)\n"
@@ -10090,6 +10160,8 @@ static void usage(void) {
       "goppa/alt/grs/rank)\n"
       "  --k k           dimension (grs, rank, concat outer code)\n"
       "  --t t           correction capability (bch, goppa = deg g, alt)\n"
+      "  --s s           Srivastava: number of distinct poles (default 4)\n"
+      "  --mu mu         generalized Srivastava pole multiplicity (default 1)\n"
       "  --shorten-prefix N  goppa: fix coordinates [N,n) to zero; report exact dimension\n"
       "  --r r           Reed-Muller order: RM(r,m), length 2^m     (default 2)\n"
       "  --b b           first zero beta^b of the BCH code   (default 1)\n"
@@ -10108,7 +10180,7 @@ static void usage(void) {
       "  --inner spec    concat: inner binary code             (default "
       "golay)\n"
       "        specs:  bch:m:t[:n[:b]]  golay  golay24  goppa:m:t[:n]  "
-      "alt:m:n:t  rm:r:m  had:m  rm-duplicate\n"
+      "alt:m:n:t  sriv:m:n:s:mu  gsriv:m:n:s:mu  rm:r:m  had:m  rm-duplicate\n"
       "  --iters N       product: maximal row/column sweeps  (default 8)\n"
       "  -fht            RM(1,m): ML decoding by the fast Walsh-Hadamard "
       "transform\n"
@@ -10506,7 +10578,8 @@ int codes_run(int argc, char **argv) {
   int no_errors = 0;
   int m = 0, len = -1, k = -1, t = -1, b = 1, nerr = -1, nera = 0, trials = 1,
       verbose = 0, showv = 0, only_list = 0, iters = 8, ext = 0, shuffle = 0,
-      randv = 0, rmr = 2, shorten_prefix = -1, rep = 3, burst = -1;
+      randv = 0, rmr = 2, shorten_prefix = -1, rep = 3, burst = -1,
+      sriv_s = 4, sriv_mu = 1;
   unsigned poly = 0, seed = 1;
   for (int i = 1; i < argc; ++i) {
     if (!strcmp(argv[i], "--code") && i + 1 < argc)
@@ -10521,6 +10594,10 @@ int codes_run(int argc, char **argv) {
       k = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--t") && i + 1 < argc)
       t = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--s") && i + 1 < argc)
+      sriv_s = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--mu") && i + 1 < argc)
+      sriv_mu = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--shorten-prefix") && i + 1 < argc)
       shorten_prefix = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--r") && i + 1 < argc)
@@ -10607,6 +10684,7 @@ int codes_run(int argc, char **argv) {
   }
 
   if (!strcmp(code, "bch") || !strcmp(code, "alt") || !strcmp(code, "goppa") ||
+      !strcmp(code, "srivastava") || !strcmp(code, "generalized-srivastava") ||
       !strcmp(code, "golay") ||
       !strcmp(code, "rm") || !strcmp(code, "hadamard")) {
     BinCode *B;
@@ -10620,7 +10698,12 @@ int codes_run(int argc, char **argv) {
     else {
       int mm = m ? m : (!strcmp(code, "goppa") ? 8 : 6);
       int tt = t > 0 ? t : (!strcmp(code, "goppa") ? 10 : 3);
-      if (!strcmp(code, "bch"))
+      if (!strcmp(code, "srivastava") || !strcmp(code, "generalized-srivastava")) {
+        int mu = !strcmp(code, "srivastava") ? 1 : (sriv_mu > 1 ? sriv_mu : 2);
+        snprintf(spec, sizeof spec, "%s:%d:%d:%d:%d",
+                 mu == 1 ? "sriv" : "gsriv", mm,
+                 len > 0 ? len : 0, sriv_s, mu);
+      } else if (!strcmp(code, "bch"))
         snprintf(spec, sizeof spec, "bch:%d:%d:%d:%d", mm, tt, len > 0 ? len : 0, b);
       else if (!strcmp(code, "goppa"))
         snprintf(spec, sizeof spec, "goppa:%d:%d:%d", mm, tt, len > 0 ? len : 0);
