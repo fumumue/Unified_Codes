@@ -9712,15 +9712,51 @@ if (run_ecp) {
     if (show_values && !quiet) {
       if (run_ecp) {
   printf("# ECP injected (%d errors):", NUM_ERRORS);
-  for (int e = 0; e < NUM_ERRORS; ++e)
-    printf(" %d:0x%03X",
-           true_pos[e], (unsigned)true_val[e]);
-  putchar('\n');
+  printf("# ECP comparison\n");
+printf("# injected (pos:value)       decoded (pos:value) status\n");
 
+for (int e = 0; e < NUM_ERRORS; ++e) {
+    int found = 0;
+
+    printf("# %-8d:0x%03X",
+           true_pos[e], (unsigned)true_val[e]);
+
+    for (int q = 0; q < en; ++q) {
+        if (ep[q] == true_pos[e]) {
+            printf("    %-8d:0x%03X",
+                   ep[q], (unsigned)ev[q]);
+
+            printf("    %s\n",
+                   ev[q] == true_val[e] ? "OK" : "VALUE MISMATCH");
+
+            found = 1;
+            break;
+        }
+    }
+
+    if (!found)
+        puts("    MISSING");
+}
+
+if (okecp) {
+
+    if (en > NUM_ERRORS) {
+        for (int q = NUM_ERRORS; q < en; ++q) {
+            printf("# EXTRA                         %4d:0x%03X\n",
+                   ep[q], (unsigned)ev[q]);
+        }
+    }
+} else {
+    puts("# ECP decoding failed");
+}
+  putchar('\n');
   if (okecp) {
+  //int e=0;
     printf("# ECP decoded (%d errors):", en);
-    for (int q = 0; q < en; ++q)
-      printf(" %d:0x%03X", ep[q], (unsigned)ev[q]);
+    //for (int q = 0; q < en; ++q){
+    //  printf(" %d:0x%03X, %d:0x%03X\n", ep[q], true_pos[e], (unsigned)ev[q], (unsigned)true_val[e]);
+    //  e++;
+    //}
     putchar('\n');
   } else {
     puts("# ECP decoded: unavailable (decoding failed)");
