@@ -13,16 +13,19 @@
 
 ## ビルド
 
-```sh
-make clean
-make
-```
-
-または
+`unified_codes` はルートの `Makefile` の既定ターゲットには含まれません。次のように個別にコンパイルしてください。
 
 ```sh
-gcc -O2 -std=gnu11 -Wall -Wextra -fopenmp unified_codes.c -fopenmp -lm -o unified_codes
+gcc -O2 -std=gnu11 -Wall -Wextra -fopenmp unified_codes.c -lm -o unified_codes
 ```
+
+OpenMP を使わない場合：
+
+```sh
+gcc -O2 -std=gnu11 -Wall -Wextra unified_codes.c -lm -o unified_codes
+```
+
+ルートの `make` は `moffet`、`hqc_rmrs_dfr`、`concat_dfr` をビルドします。
 
 ## 使い方
 
