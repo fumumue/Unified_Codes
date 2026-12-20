@@ -51,36 +51,19 @@ Reed--Muller 復号経路を使用します。
 
 ## ビルド
 
-`unified_codes.c` と `Makefile` をリポジトリのルートに置き、次を実行します。
+`unified_codes.c` は、リポジトリ直下で次のように個別にコンパイルします。
 
 ```sh
-# OpenMP を有効にしてビルド（既定）
-make
+# OpenMP を有効にする場合
+gcc -O2 -std=gnu11 -Wall -Wextra -fopenmp \
+  -o unified_codes unified_codes.c -lm
 
-# OpenMP を無効にしてビルド
-make OPENMP=
-
-# 生成した実行ファイルを削除
-make clean
-```
-
-Makefile を使わず直接ビルドする場合：
-
-```sh
-cc -O2 -std=gnu11 -Wall -Wextra -fopenmp \
+# OpenMP を使わない場合
+gcc -O2 -std=gnu11 -Wall -Wextra \
   -o unified_codes unified_codes.c -lm
 ```
 
-OpenMP を使わない場合：
-
-```sh
-cc -O2 -std=gnu11 -Wall -Wextra \
-  -o unified_codes unified_codes.c -lm
-```
-
-`make` の既定設定は `CC=cc`、`CFLAGS=-O2 -std=gnu11 -Wall -Wextra`、
-`OPENMP=-fopenmp`、`LDLIBS=-lm` です。必要に応じて `CC`、`CFLAGS`、
-`OPENMP`、`LDFLAGS`、`LDLIBS` を make のコマンドラインで上書きできます。
+**注意:** ルートの `Makefile` の既定ターゲット `all` は `moffet`、`hqc_rmrs_dfr`、`concat_dfr` をビルドします。`unified_codes` は含まれないため、上記のコマンドで個別にビルドしてください。`make clean` はこれらの既定ターゲットの生成物を削除します。
 
 未使用関数に関する警告が表示される場合があります。OpenMP を無効にした場合は、
 OpenMP プラグマを無視する警告も表示されます。いずれも警告であり、
