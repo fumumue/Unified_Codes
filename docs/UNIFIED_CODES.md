@@ -401,7 +401,7 @@ make hqc_rmrs_dfr
 ./hqc_rmrs_dfr --preset hqc1 --target-dfr 128 --ram-kb 1024 --max-r 8
 ```
 
-HQC-3 / HQC-5 は `--preset hqc3` / `--preset hqc5` を指定します。モデルの前提、数式、RAM 見積りの範囲は [README_HQC_DFR_ja.md](tools/HQC-RMRS-DFR.md) を参照してください。これは Model 1 の上界であり、v5.1 の公式パラメータ DFR に使われた相関 Model 2 や暗号安全性全体を評価するものではありません。
+HQC-3 / HQC-5 は `--preset hqc3` / `--preset hqc5` を指定します。モデルの前提、数式、RAM 見積りの範囲は [HQC-RMRS DFR 計算器](tools/HQC-RMRS-DFR.md) を参照してください。これは Model 1 の上界であり、v5.1 の公式パラメータ DFR に使われた相関 Model 2 や暗号安全性全体を評価するものではありません。
 
 ## 主なオプション
 
@@ -618,7 +618,7 @@ Gabidulin符号は `GF(2^m)` 上のランク距離符号です。長さ `n` は 
 
 ## 汎用連接符号DFR計算器
 
-`concat_dfr.c` は、符号族を固定せず、内符号・外符号のパラメータと内符号復号器の誤り／消失確率から連接符号のDFRを計算します。詳しい仮定・入力例は [README_CONCAT_DFR_ja.md](tools/CONCAT-DFR.md) を参照してください。
+`concat_dfr.c` は、符号族を固定せず、内符号・外符号のパラメータと内符号復号器の誤り／消失確率から連接符号のDFRを計算します。詳しい仮定・入力例は [汎用連接符号 DFR 計算器](tools/CONCAT-DFR.md) を参照してください。
 
 ```sh
 ./concat_dfr --outer-n 100 --outer-k 80 --outer-d 21 \\
